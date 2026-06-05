@@ -1,0 +1,108 @@
+use std::fmt::format;
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use rustls::pki_types::ServerName;
+use rustls_native_certs::load_native_certs;
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use std::sync::Arc;
+
+enum Scheme { Http, Https }
+
+struct ParsedUrl {
+    scheme: Scheme,
+    host:   String,
+    port:   u16,
+    path:   String,
+}
+
+fn parse_url(url: &str) -> Result<ParsedUrl, NetworkError> {
+    let (scheme, rest) = if url.starts_with("https://") {
+        (Scheme::Https, &url[8..])
+    } else if url.starts_with("http://") {
+        (Scheme::Http, &url[7..])
+    } else {
+        return Err(NetworkError::InvalidUrl(url.to_string()));
+    };
+
+    let (host_port, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], rest[i..].to_string()),
+        None    => (rest, "/".to_string()),
+    };
+
+    let (host, port) = match host_port.find(':') {
+        Some(i) => (host_port[..i].to_string(), host_port[i+1..].parse().unwrap_or(80)),
+        None    => (host_port.to_string(), match scheme { Scheme::Https => 443, Scheme::Http => 80 }),
+    };
+
+    Ok(ParsedUrl { scheme, host, port, path })
+}
+
+fn tls_config() -> Arc<ClientConfig> {
+    let certs = load_native_certs().certs;
+    let mut root_store = rustls::RootCertStore::empty();
+    for cert in certs {
+        root_store.add(cert).ok();
+    }
+    Arc::new(
+        ClientConfig::builder()
+            .with_root_certificates(root_store)
+            .with_no_client_auth()
+    )
+}
+
+#[derive(Debug)]
+pub enum NetworkError {
+    Connect(io::Error),
+    Write(io::Error),
+    Read(io::Error),
+    InvalidUrl(String),
+    BadResponse,
+
+}
+
+impl From<io::Error> for NetworkError {
+    fn from(e: io::Error) -> Self {
+        NetworkError::Connect(e) // you'll want to be more specific later
+    }
+}
+
+pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
+    //only positive results are like 200s, bad results go up to 500s
+    let url = "https://doc.rust-lang.org/beta/std/net/struct.TcpStream.html";
+    let parsed = parse_url(url)?;
+    let addr = format!("{}:{}", parsed.host, parsed.port);
+    let tcp = TcpStream::connect(&addr).map_err(NetworkError::Connect)?;
+
+    let request = format!(
+        "GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        parsed.path, parsed.host
+    );
+
+    let mut raw = Vec::new();
+
+    match parsed.scheme {
+        Scheme::Http => {
+            let mut stream = tcp;
+            stream.write_all(request.as_bytes()).map_err(NetworkError::Write)?;
+            stream.read_to_end(&mut raw).map_err(NetworkError::Read)?;
+        }
+        Scheme::Https => {
+            let server_name = ServerName::try_from(parsed.host.clone())
+                .map_err(|_| NetworkError::InvalidUrl(parsed.host.clone()))?;
+            let conn = ClientConnection::new(tls_config(), server_name)
+                .map_err(|_| NetworkError::BadResponse)?;
+            let mut stream = StreamOwned::new(conn, tcp);
+            stream.write_all(request.as_bytes()).map_err(NetworkError::Write)?;
+            stream.read_to_end(&mut raw).map_err(NetworkError::Read)?;
+        }
+    }
+
+    // strip headers — body starts after the first \r\n\r\n
+    let body_start = raw.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .unwrap_or(0);
+
+    Ok(raw[body_start..].to_vec())
+
+}

@@ -1,60 +1,151 @@
-// use std::arch::x86_64::{_mm256cpmeq_epi8, _mm256_set1_epi8, _mm256_cmpeq_epi8, _mm256_movemask_epi8, _tzcnt_u32, __m256i};
-use std::fs;
-use std::arch::x86_64::*;
+// ============================================================
+//  pilgrim — main
+//  One window. One framebuffer. One process.
+//  No JS. No bloat. Every line yours.
+// ============================================================
 
+#![allow(unused)]
 
-#[derive(Debug)]
-enum Tags { //tags the browser handles
-    DIV,
-    SPAN,
-    HTML,
-    BODYM,
-    P,
-    A,
-    IMG,
-    BR
-}
+mod dom;
+mod parser;
+mod renderer;
+mod network;
 
+use std::num::NonZeroU32;
+use std::rc::Rc;
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
-pub unsafe fn indexer(character: u8, file: &[u8]) -> Vec<usize> { // gets the indexes of the relevant item
-    let mut indices = Vec::with_capacity(file.len() / 64);
-    let mut offset = 0;
-    while offset+32 <= file.len() {
-        let chunk = _mm256_loadu_si256(file.as_ptr().add(offset) as *const __m256i);
-        let the_lt = _mm256_set1_epi8(character as i8);
-        let match_mask = _mm256_cmpeq_epi8(chunk, the_lt);
-        let mut bitmask = _mm256_movemask_epi8(match_mask) as u32;
+use winit::{
+    event::{Event, WindowEvent, KeyEvent, MouseScrollDelta},
+    event_loop::{EventLoop, ControlFlow},
+    keyboard::{KeyCode, PhysicalKey},
+    window::WindowBuilder,
+};
 
-        while bitmask != 0 {
-            let index = _tzcnt_u32(bitmask) as usize;
-            indices.push(offset+index);
-            bitmask &= bitmask -1;
-        }
-        offset += 32;
-    }
-    // remainder
-    for i in offset..file.len() {
-        if file[i] == character {
-            indices.push(i);
-        }
-    }
-    indices
-
-}
-
+use renderer::Renderer;
 
 fn main() {
-let file_path = "./src/simd_test.html";
-    let file_content = fs::read(file_path).expect("Could not read file");
+    let html = network::fetch_website_html("https://docs.rs/rustls/latest/rustls/").unwrap();
+    // println!("{:?}", my.unwrap());
+    // --- parse a test page -----------------------------------------------
+//     let html = br#"
+// <!DOCTYPE html>
+// <html>
+// <head><title>Pilgrim</title></head>
+// <body>
+//   <h1>pilgrim browser</h1>
+//   <p>No JavaScript. No committees. No bloat.</p>
+//   <p>Every tag you see was parsed by a hand-rolled state machine.
+//      Every pixel was written by a software renderer.
+//      This text is underlined inside a p tag, something HTML breaks.</p>
+//   <div>
+//     <p>RAM usage is in the bottom-right corner. Watch it stay small.</p>
+//     <p>Scroll with your mouse wheel or arrow keys.</p>
+//   </div>
+//   <h2>The constitution</h2>
+//   <p>This browser does not patch your mistakes.</p>
+//   <p>This browser does not run JavaScript.</p>
+//   <p>A site that does not load here is a broken site. Not an incompatible browser.</p>
+// </body>
+// </html>
+// "#; 
 
-    if is_x86_feature_detected!("avx2") { //check
-        unsafe {
-            let results = indexer(b'<', &file_content);
-            println!("Found '<' at indices: {:?}", results);
+    let (dom, diags) = parser::parse(&html);
+
+    println!("Parsed {} nodes", dom.len());
+    if !diags.is_empty() {
+        println!("\n── Parse diagnostics ──────────────────");
+        for d in &diags {
+            println!("  * {}", d.message);
+            println!("    hint: {}", d.hint);
         }
-    } else {
-        println!("AVX2 not supported on this CPU.");
     }
+
+    // --- window setup ----------------------------------------------------
+    let event_loop = EventLoop::new().expect("Failed to create event loop");
+    let window = Rc::new(
+        WindowBuilder::new()
+            .with_title("pilgrim")
+            .with_inner_size(winit::dpi::LogicalSize::new(1024u32, 768u32))
+            .build(&event_loop)
+            .expect("Failed to create window"),
+    );
+
+    let context = softbuffer::Context::new(window.clone())
+        .expect("Failed to create softbuffer context");
+    let mut surface = softbuffer::Surface::new(&context, window.clone())
+        .expect("Failed to create softbuffer surface");
+
+    let renderer = Renderer::new();
+    let mut scroll_y: i32 = 0;
+
+    event_loop.run(move |event, elwt| {
+        elwt.set_control_flow(ControlFlow::Wait);
+
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                elwt.exit();
+            }
+
+            Event::WindowEvent {
+                event: WindowEvent::KeyboardInput {
+                    event: KeyEvent {
+                        physical_key: PhysicalKey::Code(key),
+                        state: winit::event::ElementState::Pressed,
+                        ..
+                    }, ..
+                }, ..
+            } => {
+                match key {
+                    KeyCode::Escape    => elwt.exit(),
+                    KeyCode::ArrowUp   => { scroll_y -= 40; window.request_redraw(); }
+                    KeyCode::ArrowDown => { scroll_y += 40; window.request_redraw(); }
+                    KeyCode::PageUp    => { scroll_y -= 300; window.request_redraw(); }
+                    KeyCode::PageDown  => { scroll_y += 300; window.request_redraw(); }
+                    _                  => {}
+                }
+                scroll_y = scroll_y.max(0);
+            }
+
+            Event::WindowEvent {
+                event: WindowEvent::MouseWheel { delta, .. }, ..
+            } => {
+                match delta {
+                    MouseScrollDelta::LineDelta(_, y) => { scroll_y -= (y * 40.0) as i32; }
+                    MouseScrollDelta::PixelDelta(pos) => { scroll_y -= pos.y as i32; }
+                }
+                scroll_y = scroll_y.max(0);
+                window.request_redraw();
+            }
+
+            Event::WindowEvent { event: WindowEvent::RedrawRequested, .. } => {
+                let size   = window.inner_size();
+                let width  = size.width  as usize;
+                let height = size.height as usize;
+                if width == 0 || height == 0 { return; }
+
+                surface.resize(
+                    NonZeroU32::new(size.width).unwrap(),
+                    NonZeroU32::new(size.height).unwrap(),
+                ).unwrap();
+
+                let mut buffer = surface.buffer_mut().unwrap();
+                let buf: &mut [u32] = &mut buffer;
+
+                renderer.render_dom(&dom, scroll_y, buf, width, height);
+
+                if !diags.is_empty() {
+                    renderer.render_diagnostics(&diags, height / 2, buf, width, height);
+                }
+
+                renderer.render_debug_overlay(&dom, buf, width, height);
+                buffer.present().unwrap();
+            }
+
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                window.request_redraw();
+            }
+
+            _ => {}
+        }
+    }).expect("Event loop error");
 }
