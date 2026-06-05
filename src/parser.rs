@@ -223,12 +223,12 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
 
         match &token.kind {
             TokenKind::OpenTag { tag, attrs: _ } => {
-                let node = dom.push_node(*tag, parent, token.span);
-                stack.push((node, *tag, token.span));
+                let node = dom.push_node(tag.clone(), parent, token.span);
+                stack.push((node, tag.clone(), token.span));
             }
 
             TokenKind::SelfClose { tag, attrs: _ } => {
-                dom.push_node(*tag, parent, token.span);
+                dom.push_node(tag.clone(), parent, token.span);
                 // no stack push — void elements have no children
             }
 
@@ -245,21 +245,26 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
                     }
                     stack.pop(); // pop the matched tag
                 } else {
-                    diags.push(Diagnostic::unexpected_close(*tag, token.span));
+                    diags.push(Diagnostic::unexpected_close(tag.clone(), token.span));
                 }
             }
 
             TokenKind::Text { content } => {
                 // text always attaches to current parent — rich text, no exceptions
-                let parent_tag = stack.last().map(|s| s.1);
-                match parent_tag {
-                    Some(Tag::Script) | Some(Tag::Style) => {} // swallow it, don't push
-                    _ => {
-                        if !content.is_empty() {
-                            dom.push_text(parent, content, false, false, false);
-                        }
+                let parent_tag = stack.last().map(|s| s.1.clone());
+                if !parent_tag.map(|t| t.swallow_contents()).unwrap_or(false) {
+                    if !content.is_empty() {
+                        dom.push_text(parent, content, false, false, false);
                     }
                 }
+                // match parent_tag {
+                //     Some(Tag::Script) | Some(Tag::Style) => {} // swallow it, don't push
+                //     _ => {
+                //         if !content.is_empty() {
+                //             dom.push_text(parent, content, false, false, false);
+                //         }
+                //     }
+                // }
             }
         }
     }

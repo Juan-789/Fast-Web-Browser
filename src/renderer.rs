@@ -138,7 +138,7 @@ impl Renderer {
 
         // pre-order traversal is just a loop — your flat DOM at work
         for node_id in dom.iter_preorder() {
-            let tag = dom.tags[node_id as usize];
+            let tag = &dom.tags[node_id as usize];
 
             // block elements start a new line
             match tag {

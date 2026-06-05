@@ -4,8 +4,7 @@
 //  Every node is just an index into parallel Vecs.
 // ============================================================
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tag {
     // document
     Html, Head, Body, Title, Base, Meta, Link,
@@ -26,43 +25,117 @@ pub enum Tag {
     // skip content entirely
     Script, Style, Noscript, Template, Iframe,
     // internal
-    Unknown,
+    Unknown(String),
     Root,
 }
 
 impl Tag {
     pub fn from_bytes(s: &[u8]) -> Self {
         match s {
-            b"html"   => Tag::Html,
-            b"head"   => Tag::Head,
-            b"style"  => Tag::Style,
-            b"body"   => Tag::Body,
-            b"div"    => Tag::Div,
-            b"span"   => Tag::Span,
-            b"p"      => Tag::P,
-            b"a"      => Tag::A,
-            b"img"    => Tag::Img,
-            b"br"     => Tag::Br,
-            b"h1"     => Tag::H1,
-            b"h2"     => Tag::H2,
-            b"h3"     => Tag::H3,
-            b"h4"     => Tag::H4,
-            b"h5"     => Tag::H5,
-            b"h6"     => Tag::H6,
-            b"ul"     => Tag::Ul,
-            b"ol"     => Tag::Ol,
-            b"li"     => Tag::Li,
-            b"strong" => Tag::Strong,
-            b"em"     => Tag::Em,
-            b"u"      => Tag::U,
-            b"title"  => Tag::Title,
-            b"script" => Tag::Script,
-            _         => Tag::Unknown,
+            b"html"      => Tag::Html,
+            b"head"      => Tag::Head,
+            b"body"      => Tag::Body,
+            b"title"     => Tag::Title,
+            b"base"      => Tag::Base,
+            b"meta"      => Tag::Meta,
+            b"link"      => Tag::Link,
+            // sectioning
+            b"header"    => Tag::Header,
+            b"footer"    => Tag::Footer,
+            b"nav"       => Tag::Nav,
+            b"main"      => Tag::Main,
+            b"article"   => Tag::Article,
+            b"section"   => Tag::Section,
+            b"aside"     => Tag::Aside,
+            // headings
+            b"h1"        => Tag::H1,
+            b"h2"        => Tag::H2,
+            b"h3"        => Tag::H3,
+            b"h4"        => Tag::H4,
+            b"h5"        => Tag::H5,
+            b"h6"        => Tag::H6,
+            // grouping
+            b"div"       => Tag::Div,
+            b"p"         => Tag::P,
+            b"hr"        => Tag::Hr,
+            b"pre"       => Tag::Pre,
+            b"blockquote"=> Tag::Blockquote,
+            b"ol"        => Tag::Ol,
+            b"ul"        => Tag::Ul,
+            b"li"        => Tag::Li,
+            b"dl"        => Tag::Dl,
+            b"dt"        => Tag::Dt,
+            b"dd"        => Tag::Dd,
+            b"figure"    => Tag::Figure,
+            b"figcaption"=> Tag::Figcaption,
+            // inline
+            b"span"      => Tag::Span,
+            b"a"         => Tag::A,
+            b"em"        => Tag::Em,
+            b"strong"    => Tag::Strong,
+            b"u"         => Tag::U,
+            b"i"         => Tag::I,
+            b"b"         => Tag::B,
+            b"s"         => Tag::S,
+            b"small"     => Tag::Small,
+            b"mark"      => Tag::Mark,
+            b"sub"       => Tag::Sub,
+            b"sup"       => Tag::Sup,
+            b"abbr"      => Tag::Abbr,
+            b"code"      => Tag::Code,
+            b"br"        => Tag::Br,
+            b"wbr"       => Tag::Wbr,
+            // media
+            b"img"       => Tag::Img,
+            b"audio"     => Tag::Audio,
+            b"video"     => Tag::Video,
+            b"source"    => Tag::Source,
+            b"track"     => Tag::Track,
+            b"canvas"    => Tag::Canvas,
+            b"svg"       => Tag::Svg,
+            // forms
+            b"form"      => Tag::Form,
+            b"input"     => Tag::Input,
+            b"button"    => Tag::Button,
+            b"select"    => Tag::Select,
+            b"option"    => Tag::Option,
+            b"textarea"  => Tag::Textarea,
+            b"label"     => Tag::Label,
+            b"fieldset"  => Tag::Fieldset,
+            b"legend"    => Tag::Legend,
+            // tables
+            b"table"     => Tag::Table,
+            b"thead"     => Tag::Thead,
+            b"tbody"     => Tag::Tbody,
+            b"tfoot"     => Tag::Tfoot,
+            b"tr"        => Tag::Tr,
+            b"th"        => Tag::Th,
+            b"td"        => Tag::Td,
+            b"caption"   => Tag::Caption,
+            b"colgroup"  => Tag::Colgroup,
+            b"col"       => Tag::Col,
+            // skip content
+            b"script"    => Tag::Script,
+            b"style"     => Tag::Style,
+            b"noscript"  => Tag::Noscript,
+            b"template"  => Tag::Template,
+            b"iframe"    => Tag::Iframe,
+            _            => Tag::Unknown(String::from_utf8_lossy(s).into_owned()),
         }
     }
 
     pub fn is_void(&self) -> bool {
-        matches!(self, Tag::Img | Tag::Br)
+        matches!(self, 
+            Tag::Img | Tag::Br | Tag::Hr | Tag::Input | Tag::Meta |
+            Tag::Link | Tag::Base | Tag::Source | Tag::Track | 
+            Tag::Wbr | Tag::Col
+        )
+    }
+    pub fn swallow_contents(&self) -> bool {
+        matches!(self,
+            Tag::Script | Tag::Style | Tag::Noscript | 
+            Tag::Template | Tag::Iframe | Tag::Svg | Tag::Canvas
+        )
     }
 }
 
