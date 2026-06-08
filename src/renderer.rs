@@ -45,8 +45,9 @@ impl Renderer {
         buf:    &mut [u32],
         width:  usize,
         height: usize,
+        size: f32,
     ) -> usize {
-        let (metrics, bitmap) = self.font.rasterize(c, self.font_size);
+        let (metrics, bitmap) = self.font.rasterize(c, size);
         let pen_y = y as i32 + metrics.ymin;
 
         for row in 0..metrics.height {
@@ -78,10 +79,11 @@ impl Renderer {
         buf:    &mut [u32],
         width:  usize,
         height: usize,
+        size: f32,
     ) -> usize {
         let mut cx = x;
         for c in s.chars() {
-            cx += self.draw_char(c, cx, y, color, buf, width, height);
+            cx += self.draw_char(c, cx, y, color, buf, width, height, size);
         }
         cx - x
     }
@@ -122,7 +124,7 @@ impl Renderer {
 
     // Main render: walk the flat DOM, emit text to the pixel buffer
     pub fn render_dom(
-        &self,
+        &mut self,
         dom:        &Dom,
         scroll_y:   i32,
         buf:        &mut [u32],
@@ -139,7 +141,6 @@ impl Renderer {
         // pre-order traversal is just a loop — your flat DOM at work
         for node_id in dom.iter_preorder() {
             let tag = &dom.tags[node_id as usize];
-
             // block elements start a new line
             match tag {
                 Tag::P | Tag::Div | Tag::H1 | Tag::H2 | Tag::H3 |
@@ -153,8 +154,17 @@ impl Renderer {
                     cursor_x = margin_x;
                     cursor_y += self.line_height as i32;
                 }
-                _ => {}
+                _ => {
+                    // println!("tag not identified");
+                }
             }
+            let font_size = match tag {
+                        Tag::H1 => 28.0,
+                        Tag::H2 => 22.0,
+                        Tag::H3 => 18.0,
+                        _       => 16.0,
+            };
+            let line_height = font_size*1.4;
 
             // render text spans — rich text, every node, no exceptions
             for span in dom.text_of(node_id) {
@@ -169,7 +179,7 @@ impl Renderer {
                 if cursor_y < -32 {
                     // still need to advance cursor
                     for word in s.split_whitespace() {
-                        let w = self.measure(word);
+                        let w = self.measure(word, font_size);
                         if cursor_x + w + 6 > win_width - margin_x {
                             cursor_x = margin_x;
                             cursor_y += self.line_height as i32;
@@ -181,13 +191,13 @@ impl Renderer {
 
                 // word-wrap
                 for word in s.split_whitespace() {
-                    let w = self.measure(word);
+                    let w = self.measure(word, font_size);
                     if cursor_x + w + 6 > win_width - margin_x && cursor_x > margin_x {
                         cursor_x = margin_x;
                         cursor_y += self.line_height as i32;
                     }
                     if cursor_y > 0 && cursor_y < win_height as i32 {
-                        self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height);
+                        self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height, font_size);
                         if span.underline {
                             self.underline(cursor_x, y, w, color, buf, win_width, win_height);
                         }
@@ -215,14 +225,14 @@ impl Renderer {
         // error panel header
         self.fill_rect(x, y, win_width - x * 2, 2, ERROR_COLOR, buf, win_width, win_height);
         y += 8;
-        self.draw_str("Parse errors", x, y, ERROR_COLOR, buf, win_width, win_height);
+        self.draw_str("Parse errors", x, y, ERROR_COLOR, buf, win_width, win_height, 16.0);
         y += 24;
 
         for diag in diags {
-            self.draw_str("●", x, y, ERROR_COLOR, buf, win_width, win_height);
-            self.draw_str(&diag.message, x + 16, y, TEXT_COLOR, buf, win_width, win_height);
+            self.draw_str("●", x, y, ERROR_COLOR, buf, win_width, win_height, 16.0);
+            self.draw_str(&diag.message, x + 16, y, TEXT_COLOR, buf, win_width, win_height, 16.0);
             y += 20;
-            self.draw_str(&diag.hint, x + 16, y, DIM_COLOR, buf, win_width, win_height);
+            self.draw_str(&diag.hint, x + 16, y, DIM_COLOR, buf, win_width, win_height, 16.0);
             y += 28;
             if y > win_height { break; }
         }
@@ -240,12 +250,12 @@ impl Renderer {
         let label  = format!("DOM: {} nodes  |  RAM: {} KB", dom.len(), ram_kb);
         let x      = win_width.saturating_sub(label.len() * 9 + 12);
         let y      = win_height.saturating_sub(20);
-        self.draw_str(&label, x, y, RAM_COLOR, buf, win_width, win_height);
+        self.draw_str(&label, x, y, RAM_COLOR, buf, win_width, win_height, 16.0);
     }
 
-    fn measure(&self, s: &str) -> usize {
+    fn measure(&self, s: &str, size: f32) -> usize {
         s.chars().map(|c| {
-            let m = self.font.metrics(c, self.font_size);
+            let m: fontdue::Metrics = self.font.metrics(c, size);
             m.advance_width as usize
         }).sum()
     }

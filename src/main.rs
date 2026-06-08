@@ -25,30 +25,6 @@ use renderer::Renderer;
 
 fn main() {
     let html = network::fetch_website_html("https://docs.rs/rustls/latest/rustls/").unwrap();
-    // println!("{:?}", my.unwrap());
-    // --- parse a test page -----------------------------------------------
-//     let html = br#"
-// <!DOCTYPE html>
-// <html>
-// <head><title>Pilgrim</title></head>
-// <body>
-//   <h1>pilgrim browser</h1>
-//   <p>No JavaScript. No committees. No bloat.</p>
-//   <p>Every tag you see was parsed by a hand-rolled state machine.
-//      Every pixel was written by a software renderer.
-//      This text is underlined inside a p tag, something HTML breaks.</p>
-//   <div>
-//     <p>RAM usage is in the bottom-right corner. Watch it stay small.</p>
-//     <p>Scroll with your mouse wheel or arrow keys.</p>
-//   </div>
-//   <h2>The constitution</h2>
-//   <p>This browser does not patch your mistakes.</p>
-//   <p>This browser does not run JavaScript.</p>
-//   <p>A site that does not load here is a broken site. Not an incompatible browser.</p>
-// </body>
-// </html>
-// "#; 
-
     let (dom, diags) = parser::parse(&html);
 
     println!("Parsed {} nodes", dom.len());
@@ -75,7 +51,7 @@ fn main() {
     let mut surface = softbuffer::Surface::new(&context, window.clone())
         .expect("Failed to create softbuffer surface");
 
-    let renderer = Renderer::new();
+    let mut renderer = Renderer::new();
     let mut scroll_y: i32 = 0;
 
     event_loop.run(move |event, elwt| {
