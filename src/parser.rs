@@ -252,19 +252,13 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
             TokenKind::Text { content } => {
                 // text always attaches to current parent — rich text, no exceptions
                 let parent_tag = stack.last().map(|s| s.1.clone());
-                if !parent_tag.map(|t| t.swallow_contents()).unwrap_or(false) {
-                    if !content.is_empty() {
-                        dom.push_text(parent, content, false, false, false);
-                    }
+                let swallow = parent_tag.as_ref().map(|t| t.swallow_contents()).unwrap_or(false);
+                if !swallow && !content.is_empty() {
+                    let bold      = parent_tag.as_ref().map(|t| matches!(t, Tag::B | Tag::Strong)).unwrap_or(false);
+                    let italic    = parent_tag.as_ref().map(|t| matches!(t, Tag::I | Tag::Em)).unwrap_or(false);
+                    let underline = parent_tag.as_ref().map(|t| matches!(t, Tag::U | Tag::A)).unwrap_or(false);
+                    dom.push_text(parent, content, bold, italic, underline);
                 }
-                // match parent_tag {
-                //     Some(Tag::Script) | Some(Tag::Style) => {} // swallow it, don't push
-                //     _ => {
-                //         if !content.is_empty() {
-                //             dom.push_text(parent, content, false, false, false);
-                //         }
-                //     }
-                // }
             }
         }
     }

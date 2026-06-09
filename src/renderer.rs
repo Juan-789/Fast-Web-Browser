@@ -190,8 +190,10 @@ impl Renderer {
                 }
 
                 // word-wrap
-                for word in s.split_whitespace() {
+                let mut words =  s.split_whitespace().peekable();
+                while let Some(word) = words.next() {
                     let w = self.measure(word, font_size);
+                    let is_last = words.peek().is_none();
                     if cursor_x + w + 6 > win_width - margin_x && cursor_x > margin_x {
                         cursor_x = margin_x;
                         cursor_y += self.line_height as i32;
@@ -199,7 +201,9 @@ impl Renderer {
                     if cursor_y > 0 && cursor_y < win_height as i32 {
                         self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height, font_size);
                         if span.underline {
-                            self.underline(cursor_x, y, w, color, buf, win_width, win_height);
+                            let underline_space = if is_last {w} else {w+6};
+                            self.underline(cursor_x, y, underline_space, color, buf, win_width, win_height);
+                            
                         }
                     }
                     cursor_x += w + 6; // 6px word gap
