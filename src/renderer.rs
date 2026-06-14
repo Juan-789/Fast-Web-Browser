@@ -47,7 +47,7 @@ impl Renderer {
         height: usize,
         size: f32,
     ) -> usize {
-        let (metrics, bitmap) = self.font.rasterize(c, size);
+        let (metrics, bitmap) = self.font.rasterize(c, size); //should benchmark this vs loading it as a page
         let pen_y = y as i32 + metrics.ymin;
 
         for row in 0..metrics.height {

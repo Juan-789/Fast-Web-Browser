@@ -24,7 +24,7 @@ use winit::{
 use renderer::Renderer;
 
 fn main() {
-    let html = network::fetch_website_html("https://docs.rs/rustls/latest/rustls/").unwrap();
+    let html = network::fetch_website_html("http://www.catb.org/~esr/faqs/smart-questions.html#intro").unwrap();
     let (dom, diags) = parser::parse(&html);
 
     println!("Parsed {} nodes", dom.len());
