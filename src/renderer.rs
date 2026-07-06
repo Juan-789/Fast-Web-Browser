@@ -10,7 +10,7 @@ pub const BG_COLOR: u32    = 0xFF1A1A1A; // dark background
 pub const TEXT_COLOR: u32  = 0xFFE8E8E0; // off-white text
 pub const ERROR_COLOR: u32 = 0xFFFF5555; // red for diagnostics
 pub const DIM_COLOR: u32   = 0xFF888880; // muted
-pub const LINK_COLOR: u32  = 0xFF5599FF;
+pub const LINK_COLOR: u32  = 0x3366CC; //blue
 pub const RAM_COLOR: u32   = 0xFF44FF88; // green RAM counter
 
 pub struct Renderer {
@@ -132,7 +132,7 @@ impl Renderer {
         win_height: usize,
     ) {
         // clear background
-        buf.fill(BG_COLOR);
+        buf.fill(BG_COLOR);//how come this works? is the screen just a big vector?
 
         let margin_x = 40usize;
         let mut cursor_x = margin_x;
@@ -171,7 +171,7 @@ impl Renderer {
                 let text = dom.text_bytes(span);
                 let s = std::str::from_utf8(text).unwrap_or("?");
 
-                let color = if span.bold { TEXT_COLOR } else { DIM_COLOR };
+                let color = span.color.unwrap_or(if span.bold { TEXT_COLOR } else { DIM_COLOR });
                 let y = cursor_y as usize;
 
                 // skip if above or below viewport

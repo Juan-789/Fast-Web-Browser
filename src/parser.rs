@@ -4,7 +4,7 @@
 //  Your SIMD indexer lives here as the fast-path scanner.
 // ============================================================
 
-use crate::dom::{Dom, Span, Tag, NULL};
+use crate::{dom::{Dom, NULL, Span, Tag}, renderer::LINK_COLOR};
 
 // ---- Diagnostics -------------------------------------------
 
@@ -216,15 +216,23 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
     let mut diags: Vec<Diagnostic> = Vec::new();
 
     // stack of (node_id, tag, span) — tracks open elements
-    let mut stack: Vec<(u32, Tag, Span)> = vec![(0, Tag::Root, Span::default())];
+    let mut stack: Vec<(u32, Tag, Span, String)> = vec![(0, Tag::Root, Span::default(), String::new())];
 
     for token in &tokens {
         let parent = stack.last().map(|s| s.0).unwrap_or(0);
 
         match &token.kind {
-            TokenKind::OpenTag { tag, attrs: _ } => {
+            TokenKind::OpenTag { tag, attrs } => {
+                let href = if *tag == Tag::A {
+                    attrs.iter()
+                        .find(|(k, _)| k == b"href")
+                        .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 let node = dom.push_node(tag.clone(), parent, token.span);
-                stack.push((node, tag.clone(), token.span));
+                stack.push((node, tag.clone(), token.span, href));
             }
 
             TokenKind::SelfClose { tag, attrs: _ } => {
@@ -234,11 +242,11 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
 
             TokenKind::CloseTag { tag } => {
                 // find matching open tag in stack
-                let pos = stack.iter().rposition(|(_, t, _)| t == tag);
+                let pos = stack.iter().rposition(|(_, t, _, _)| t == tag);
                 if let Some(pos) = pos {
                     // pop everything above it (implicit closes) and emit diagnostics
                     while stack.len() > pos + 1 {
-                        let (_, unclosed_tag, unclosed_span) = stack.pop().unwrap();
+                        let (_, unclosed_tag, unclosed_span, _) = stack.pop().unwrap();
                         if unclosed_tag != Tag::Root {
                             diags.push(Diagnostic::unclosed(unclosed_tag, unclosed_span));
                         }
@@ -256,15 +264,25 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
                 if !swallow && !content.is_empty() {
                     let bold      = parent_tag.as_ref().map(|t| matches!(t, Tag::B | Tag::Strong)).unwrap_or(false);
                     let italic    = parent_tag.as_ref().map(|t| matches!(t, Tag::I | Tag::Em)).unwrap_or(false);
-                    let underline = parent_tag.as_ref().map(|t| matches!(t, Tag::U | Tag::A)).unwrap_or(false);
-                    dom.push_text(parent, content, bold, italic, underline);
+                    let underline = stack.iter().rev()
+                        .any(|(_, t, _, _)| matches!(t, Tag::U | Tag::A));
+                    // let underline = parent_tag.as_ref().map(|t| matches!(t, Tag::U | Tag::A)).unwrap_or(false);
+                    let link = stack.iter().rev() //i wonder if rev just iterates from last or really backwards the vector
+                        .find(|(_, t, _, _)| *t == Tag::A)
+                        .map(|(_, _, _, href)| href.clone())
+                        .unwrap_or_default();
+                    if !link.is_empty() {
+                        dom.push_text(parent, content, bold, italic, underline, link, Some(LINK_COLOR)); //should i put the colour here? feels like for a regular document the field will lowkey just repeated and thus doesn;t have much value
+                    } else {
+                    dom.push_text(parent, content, bold, italic, underline, link, None); //should i put the colour here? feels like for a regular document the field will lowkey just repeated and thus doesn;t have much value
+                    }
                 }
             }
         }
     }
 
     // anything still open at EOF is an error
-    for (_, tag, span) in stack.into_iter().skip(1) {
+    for (_, tag, span, link ) in stack.into_iter().skip(1) {
         diags.push(Diagnostic::unclosed(tag, span));
     }
 

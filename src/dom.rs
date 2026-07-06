@@ -156,6 +156,7 @@ pub struct TextSpan {
     pub bold:       bool,
     pub italic:     bool,
     pub underline:  bool,
+    pub link:       String,
     pub color:      Option<u32>, // ARGB
 }
 
@@ -253,7 +254,7 @@ impl Dom {
     }
 
     // Append a rich text span to a node — works on EVERY node, no exceptions
-    pub fn push_text(&mut self, node: u32, text: &[u8], bold: bool, italic: bool, underline: bool) {
+    pub fn push_text(&mut self, node: u32, text: &[u8], bold: bool, italic: bool, underline: bool, link: String, color: Option<u32>) {
         let start = self.text_buf.len() as u32;
         self.text_buf.extend_from_slice(text);
         self.text_spans[node as usize].push(TextSpan {
@@ -262,7 +263,8 @@ impl Dom {
             bold,
             italic,
             underline,
-            color: None,
+            link,
+            color,
         });
     }
 
@@ -281,7 +283,7 @@ impl Dom {
         0u32..self.tags.len() as u32
     }
 
-    pub fn children_of(&self, node: u32) -> ChildIter {
+    pub fn children_of<'a>(&'a self, node: u32) -> ChildIter<'a> {
         ChildIter { dom: self, current: self.first_child[node as usize] }
     }
 
