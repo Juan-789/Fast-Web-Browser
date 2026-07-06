@@ -13,6 +13,16 @@ pub const DIM_COLOR: u32   = 0xFF888880; // muted
 pub const LINK_COLOR: u32  = 0x3366CC; //blue
 pub const RAM_COLOR: u32   = 0xFF44FF88; // green RAM counter
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkRect {
+    pub x: u32, pub y: u32, pub height: u32, pub width: u32, pub href: String, pub z: Option<u32>, //layers are discrete
+}
+impl LinkRect {
+    pub fn new() -> Self {
+        Self { x: 0u32, y: 0u32, height: 0u32, width: 0u32, href: String::new(), z: None } // by default None
+    }
+}
+
 pub struct Renderer {
     pub font:        fontdue::Font,
     pub font_size:   f32,
@@ -130,13 +140,14 @@ impl Renderer {
         buf:        &mut [u32],
         win_width:  usize,
         win_height: usize,
-    ) {
+    ) -> Vec<LinkRect> {
         // clear background
         buf.fill(BG_COLOR);//how come this works? is the screen just a big vector?
 
         let margin_x = 40usize;
         let mut cursor_x = margin_x;
         let mut cursor_y = 20i32 - scroll_y;
+        let mut link_rects: Vec<LinkRect> = vec!();
 
         // pre-order traversal is just a loop — your flat DOM at work
         for node_id in dom.iter_preorder() {
@@ -202,14 +213,18 @@ impl Renderer {
                         self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height, font_size);
                         if span.underline {
                             let underline_space = if is_last {w} else {w+6};
-                            self.underline(cursor_x, y, underline_space, color, buf, win_width, win_height);
-                            
+                            self.underline(cursor_x, y, underline_space, color, buf, win_width, win_height);   
+                        }
+                        if !span.link.is_empty(){
+                            link_rects.push(LinkRect { x: cursor_x as u32, y: cursor_y as u32, height: win_height as u32, width: win_width as u32, href: span.link.to_owned(), z: None });
                         }
                     }
                     cursor_x += w + 6; // 6px word gap
                 }
             }
         }
+        // println!("{:?}", link_rects);
+        link_rects
     }
 
     // Render diagnostic errors inline — your flagship feature

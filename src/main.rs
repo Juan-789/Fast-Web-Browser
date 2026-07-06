@@ -53,6 +53,10 @@ fn main() {
 
     let mut renderer = Renderer::new();
     let mut scroll_y: i32 = 0;
+    let mut link_rects: Vec<renderer::LinkRect> = Vec::new();
+    let mut mouse_x: i32 = 0;
+    let mut mouse_y: i32 = 0;
+
 
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Wait);
@@ -93,6 +97,23 @@ fn main() {
                 window.request_redraw();
             }
 
+            Event::WindowEvent { 
+                 event: WindowEvent::MouseInput { 
+                    state: winit::event::ElementState::Pressed, 
+                    button: winit::event::MouseButton::Left,
+                    ..
+                }, ..
+            } => {
+                let doc_y = mouse_y + scroll_y;
+                for rect in &link_rects {
+                    if mouse_x >= rect.x as i32 && mouse_x < (rect.x + rect.width) as i32
+                    && doc_y >= rect.y as i32 && doc_y < (rect.y + rect.height) as i32 {
+                        println!("clicked: {}", rect.href);
+                        break;
+                    }
+                }
+            }
+
             Event::WindowEvent { event: WindowEvent::RedrawRequested, .. } => {
                 let size   = window.inner_size();
                 let width  = size.width  as usize;
@@ -107,7 +128,7 @@ fn main() {
                 let mut buffer = surface.buffer_mut().unwrap();
                 let buf: &mut [u32] = &mut buffer;
 
-                renderer.render_dom(&dom, scroll_y, buf, width, height);
+                link_rects = renderer.render_dom(&dom, scroll_y, buf, width, height);
 
                 if !diags.is_empty() {
                     renderer.render_diagnostics(&diags, height / 2, buf, width, height);
@@ -115,6 +136,11 @@ fn main() {
 
                 renderer.render_debug_overlay(&dom, buf, width, height);
                 buffer.present().unwrap();
+            }
+            Event::WindowEvent {  event: WindowEvent::CursorMoved { position, .. }, ..} => {
+                mouse_x = position.x as i32;
+                mouse_y = position.y as i32;
+
             }
 
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
