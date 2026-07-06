@@ -23,9 +23,26 @@ use winit::{
 
 use renderer::Renderer;
 
+fn resolve_url(current: &str, href: &str) -> String {
+    if href.starts_with("https://") || href.starts_with("https://") {
+        href.to_string()
+    } else if href.starts_with('/') {
+        let rest = current.trim_start_matches("https://").trim_start_matches("http://");
+        let host = rest.split('/').next().unwrap_or("");
+        let scheme = if current.starts_with("https") { "https"} else {"http"};
+        format!("{}://{}{}", scheme, host, href)
+    } else if href.starts_with('#') {
+        String::new()
+    } else {
+        String::new()
+    }
+}
+
+
 fn main() {
-    let html = network::fetch_website_html("http://www.catb.org/~esr/faqs/smart-questions.html#intro").unwrap();
-    let (dom, diags) = parser::parse(&html);
+    let mut current = "https://seirdy.one/".to_owned();
+    let mut html = network::fetch_website_html(&current).unwrap();
+    let (mut dom, mut diags) = parser::parse(&html);
 
     println!("Parsed {} nodes", dom.len());
     if !diags.is_empty() {
@@ -108,6 +125,15 @@ fn main() {
                 for rect in &link_rects {
                     if mouse_x >= rect.x as i32 && mouse_x < (rect.x + rect.width) as i32
                     && doc_y >= rect.y as i32 && doc_y < (rect.y + rect.height) as i32 {
+                        let resolved = resolve_url(&current, &rect.href);
+                        if !resolved.is_empty() {
+                            html = network::fetch_website_html(&resolved).unwrap();
+                            (dom, diags) = parser::parse(&html);
+                            current = resolved;
+                            scroll_y = 0;
+                            window.request_redraw();
+
+                        }
                         println!("clicked: {}", rect.href);
                         break;
                     }

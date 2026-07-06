@@ -68,7 +68,7 @@ impl From<io::Error> for NetworkError {
 
 pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
     //only positive results are like 200s, bad results go up to 500s
-    let url = "https://seirdy.one/";
+    // let url = "https://seirdy.one/";
     let parsed = parse_url(url)?;
     let addr = format!("{}:{}", parsed.host, parsed.port);
     let tcp = TcpStream::connect(&addr).map_err(NetworkError::Connect)?;
