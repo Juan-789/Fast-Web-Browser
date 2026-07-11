@@ -1,5 +1,5 @@
 // ============================================================
-//  pilgrim — flat DOM
+//  macondo — flat DOM
 //  Structure of Arrays. No pointer chasing. No per-node allocs.
 //  Every node is just an index into parallel Vecs.
 // ============================================================

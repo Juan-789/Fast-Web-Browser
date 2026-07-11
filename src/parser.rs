@@ -1,5 +1,5 @@
 // ============================================================
-//  pilgrim — parser
+//  macondo — parser
 //  Hand-rolled. No crates. Strict. Loud on errors.
 //  Your SIMD indexer lives here as the fast-path scanner.
 // ============================================================

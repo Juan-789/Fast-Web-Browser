@@ -1,5 +1,5 @@
 // ============================================================
-//  pilgrim — main
+//  macondo — main
 //  One window. One framebuffer. One process.
 //  No JS. No bloat. Every line yours.
 // ============================================================
@@ -57,7 +57,7 @@ fn main() {
     let event_loop = EventLoop::new().expect("Failed to create event loop");
     let window = Rc::new(
         WindowBuilder::new()
-            .with_title("pilgrim")
+            .with_title("macondo")
             .with_inner_size(winit::dpi::LogicalSize::new(1024u32, 768u32))
             .build(&event_loop)
             .expect("Failed to create window"),
@@ -155,6 +155,7 @@ fn main() {
                 let buf: &mut [u32] = &mut buffer;
 
                 link_rects = renderer.render_dom(&dom, scroll_y, buf, width, height);
+                renderer.chrome_renderer(buf, width, height,  renderer::ChromeMode::Anchored);
 
                 if !diags.is_empty() {
                     renderer.render_diagnostics(&diags, height / 2, buf, width, height);

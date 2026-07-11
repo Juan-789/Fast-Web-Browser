@@ -1,5 +1,5 @@
 // ============================================================
-//  pilgrim — renderer
+//  macondo — renderer
 //  Writes u32 ARGB pixels into a flat buffer.
 //  No GPU. No compositor. One framebuffer.
 // ============================================================
@@ -12,6 +12,8 @@ pub const ERROR_COLOR: u32 = 0xFFFF5555; // red for diagnostics
 pub const DIM_COLOR: u32   = 0xFF888880; // muted
 pub const LINK_COLOR: u32  = 0x3366CC; //blue
 pub const RAM_COLOR: u32   = 0xFF44FF88; // green RAM counter
+pub const GREEN: u32   = 0xFF44FF88; // green RAM counter
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRect {
@@ -142,15 +144,23 @@ impl Renderer {
         win_height: usize,
     ) -> Vec<LinkRect> {
         // clear background
-        buf.fill(BG_COLOR);//how come this works? is the screen just a big vector?
-
+        buf[..win_width*50].fill(BG_COLOR);//how come this works? is the screen just a big vector? yes
+        let viewport_y = 50 as i32;
         let margin_x = 40usize;
         let mut cursor_x = margin_x;
-        let mut cursor_y = 20i32 - scroll_y;
+        let mut cursor_y = viewport_y + 20 - scroll_y;
         let mut link_rects: Vec<LinkRect> = vec!();
+        let ink_top    = cursor_y - self.font_size as i32;      // approx ascent
+        let ink_bottom = cursor_y + (self.font_size * 0.3) as i32; // approx descent
+
+        // fully above the viewport → skip drawing (but keep advancing layout)
+        if ink_bottom < viewport_y as i32 { /* measure-only path */ }
+
+        // fully below the viewport → nothing further can be visible
+        if ink_top > win_height as i32 { /* stop */ }
 
         // pre-order traversal is just a loop — your flat DOM at work
-        for node_id in dom.iter_preorder() {
+        'nodes: for node_id in dom.iter_preorder() {
             let tag = &dom.tags[node_id as usize];
             // block elements start a new line
             match tag {
@@ -186,8 +196,8 @@ impl Renderer {
                 let y = cursor_y as usize;
 
                 // skip if above or below viewport
-                if cursor_y > win_height as i32 { break; }
-                if cursor_y < -32 {
+                if cursor_y - font_size as i32> win_height as i32 { break 'nodes; }
+                if cursor_y < viewport_y -32 {
                     // still need to advance cursor
                     for word in s.split_whitespace() {
                         let w = self.measure(word, font_size);
@@ -209,7 +219,7 @@ impl Renderer {
                         cursor_x = margin_x;
                         cursor_y += self.line_height as i32;
                     }
-                    if cursor_y > 0 && cursor_y < win_height as i32 {
+                    if cursor_y > viewport_y  && cursor_y < win_height as i32 {
                         self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height, font_size);
                         if span.underline {
                             let underline_space = if is_last {w} else {w+6};
@@ -278,6 +288,17 @@ impl Renderer {
             m.advance_width as usize
         }).sum()
     }
+    pub fn chrome_renderer(
+        &self,
+        buf: &mut [u32],
+        win_width:  usize,
+        win_height: usize,
+        //height should be default 
+        mode: ChromeMode,
+    ) {
+        //make a simple box
+        self.fill_rect(0, 0, 30, 30, GREEN, buf, win_width, win_height);
+    }
 }
 
 // Alpha blend: src over dst
@@ -295,3 +316,12 @@ fn blend(dst: u32, src_color: u32, alpha: u32) -> u32 {
 
     0xFF000000 | (r << 16) | (g << 8) | b
 }
+pub enum ChromeMode {
+
+    Anchored, //bar visible
+    Overlay, //when it shows, when its between it and hidden
+    Hidden, //no bar
+}
+
+
+
