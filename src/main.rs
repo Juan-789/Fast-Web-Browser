@@ -21,7 +21,7 @@ use winit::{
     window::WindowBuilder,
 };
 
-use renderer::Renderer;
+use renderer::{ Renderer, Canvas };
 
 fn resolve_url(current: &str, href: &str) -> String {
     if href.starts_with("https://") || href.starts_with("https://") {
@@ -153,15 +153,16 @@ fn main() {
 
                 let mut buffer = surface.buffer_mut().unwrap();
                 let buf: &mut [u32] = &mut buffer;
-
-                link_rects = renderer.render_dom(&dom, scroll_y, buf, width, height);
-                renderer.chrome_renderer(buf, width, height,  renderer::ChromeMode::Anchored);
+                let mode = renderer::ChromeMode::Anchored;
+                let mut canvas = Canvas {buf, width, height};
+                link_rects = renderer.render_dom(&dom, scroll_y, mode.page_top(), &mut canvas);
+                renderer.chrome_renderer(&mut canvas, &mode);
 
                 if !diags.is_empty() {
-                    renderer.render_diagnostics(&diags, height / 2, buf, width, height);
+                    renderer.render_diagnostics(&diags, height / 2, &mut canvas);
                 }
 
-                renderer.render_debug_overlay(&dom, buf, width, height);
+                renderer.render_debug_overlay(&dom, &mut canvas);
                 buffer.present().unwrap();
             }
             Event::WindowEvent {  event: WindowEvent::CursorMoved { position, .. }, ..} => {

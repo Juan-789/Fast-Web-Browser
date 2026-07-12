@@ -14,6 +14,44 @@ pub const LINK_COLOR: u32  = 0x3366CC; //blue
 pub const RAM_COLOR: u32   = 0xFF44FF88; // green RAM counter
 pub const GREEN: u32   = 0xFF44FF88; // green RAM counter
 
+pub const  CHROME_H: usize = 50;
+
+pub struct Canvas<'a> {
+    pub buf: &'a mut [u32],
+    pub width: usize,
+    pub height: usize,
+}
+
+impl<'a> Canvas<'a> {
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: u32) {
+        let x_end = (x + w).min(self.width);
+        let y_end = (y + h).min(self.height);
+        for py in y..y_end {
+            let row = py * self.width;
+            self.buf[row + x .. row + x_end].fill(color);   // contiguous row fill
+        }
+    }
+    pub fn hline(&mut self, x: usize, y: usize, w: usize, color: u32) {
+        self.fill_rect(x, y, w, 1, color);
+    }
+
+    pub fn vline(&mut self, x: usize, y: usize, h: usize, color: u32) {
+        self.fill_rect(x, y, 1, h, color);
+    }
+
+    pub fn rect_outline(&mut self, x: usize, y: usize, w: usize, h: usize, color: u32) {
+        self.hline(x, y, w, color);
+        self.hline(x, y + h.saturating_sub(1), w, color);
+        self.vline(x, y, h, color);
+        self.vline(x + w.saturating_sub(1), y, h, color);
+    }
+
+    pub fn blend_px(&mut self, x: usize, y: usize, color: u32, alpha: u32) {
+        if x >= self.width || y >= self.height { return; }
+        let i = y * self.width + x;
+        self.buf[i] = blend(self.buf[i], color, alpha);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRect {
@@ -47,91 +85,33 @@ impl Renderer {
         }
     }
 
-    // Draw a single character, return advance width in pixels
-    pub fn draw_char(
-        &self,
-        c:      char,
-        x:      usize,
-        y:      usize,
-        color:  u32,
-        buf:    &mut [u32],
-        width:  usize,
-        height: usize,
-        size: f32,
-    ) -> usize {
-        let (metrics, bitmap) = self.font.rasterize(c, size); //should benchmark this vs loading it as a page
-        let pen_y = y as i32 + metrics.ymin;
-
+    pub fn draw_char(&self, canvas: &mut Canvas, c: char, x: usize, y: usize,
+                     color: u32, size: f32) -> usize {
+        let (metrics, bitmap) = self.font.rasterize(c, size);
         for row in 0..metrics.height {
             for col in 0..metrics.width {
                 let alpha = bitmap[row * metrics.width + col] as u32;
                 if alpha == 0 { continue; }
-
                 let px = x as i32 + col as i32 + metrics.xmin;
                 let py = y as i32 - metrics.height as i32 + row as i32 - metrics.ymin;
                 if px < 0 || py < 0 { continue; }
-                let px = px as usize;
-                let py = py as usize;
-                if px >= width || py >= height { continue; }
-
-                let idx = py * width + px;
-                buf[idx] = blend(buf[idx], color, alpha);
+                canvas.blend_px(px as usize, py as usize, color, alpha);
             }
         }
         metrics.advance_width as usize
     }
 
-    // Draw a string, returns x advance
-    pub fn draw_str(
-        &self,
-        s:      &str,
-        x:      usize,
-        y:      usize,
-        color:  u32,
-        buf:    &mut [u32],
-        width:  usize,
-        height: usize,
-        size: f32,
-    ) -> usize {
+    pub fn draw_str(&self, canvas: &mut Canvas, s: &str, x: usize, y: usize,
+                    color: u32, size: f32) -> usize {
         let mut cx = x;
         for c in s.chars() {
-            cx += self.draw_char(c, cx, y, color, buf, width, height, size);
+            cx += self.draw_char(canvas, c, cx, y, color, size);
         }
         cx - x
     }
 
-    // Draw a filled rectangle
-    pub fn fill_rect(
-        &self,
-        x: usize, y: usize,
-        w: usize, h: usize,
-        color: u32,
-        buf: &mut [u32],
-        width: usize,
-        height: usize,
-    ) {
-        for row in 0..h {
-            let py = y + row;
-            if py >= height { break; }
-            for col in 0..w {
-                let px = x + col;
-                if px >= width { break; }
-                buf[py * width + px] = color;
-            }
-        }
-    }
-
-    // Draw an underline under text
-    pub fn underline(
-        &self,
-        x: usize, y: usize,
-        w: usize,
-        color: u32,
-        buf: &mut [u32],
-        width: usize,
-        height: usize,
-    ) {
-        self.fill_rect(x, y + 2, w, 1, color, buf, width, height);
+    pub fn underline(&self, canvas: &mut Canvas, x: usize, y: usize, w: usize, color: u32) {
+        canvas.fill_rect(x, y + 2, w, 1, color);
     }
 
     // Main render: walk the flat DOM, emit text to the pixel buffer
@@ -139,25 +119,17 @@ impl Renderer {
         &mut self,
         dom:        &Dom,
         scroll_y:   i32,
-        buf:        &mut [u32],
-        win_width:  usize,
-        win_height: usize,
+        viewport_y: usize,
+        canvas:        &mut Canvas,
     ) -> Vec<LinkRect> {
         // clear background
-        buf[..win_width*50].fill(BG_COLOR);//how come this works? is the screen just a big vector? yes
-        let viewport_y = 50 as i32;
+        canvas.buf[canvas.width*viewport_y..].fill(BG_COLOR);//how come this works? is the screen just a big vector? yes
+        let viewport_y = viewport_y as i32; //why shadow?
         let margin_x = 40usize;
         let mut cursor_x = margin_x;
         let mut cursor_y = viewport_y + 20 - scroll_y;
         let mut link_rects: Vec<LinkRect> = vec!();
-        let ink_top    = cursor_y - self.font_size as i32;      // approx ascent
-        let ink_bottom = cursor_y + (self.font_size * 0.3) as i32; // approx descent
 
-        // fully above the viewport → skip drawing (but keep advancing layout)
-        if ink_bottom < viewport_y as i32 { /* measure-only path */ }
-
-        // fully below the viewport → nothing further can be visible
-        if ink_top > win_height as i32 { /* stop */ }
 
         // pre-order traversal is just a loop — your flat DOM at work
         'nodes: for node_id in dom.iter_preorder() {
@@ -193,15 +165,14 @@ impl Renderer {
                 let s = std::str::from_utf8(text).unwrap_or("?");
 
                 let color = span.color.unwrap_or(if span.bold { TEXT_COLOR } else { DIM_COLOR });
-                let y = cursor_y as usize;
 
                 // skip if above or below viewport
-                if cursor_y - font_size as i32> win_height as i32 { break 'nodes; }
+                if cursor_y - font_size as i32> canvas.height as i32 { break 'nodes; }
                 if cursor_y < viewport_y -32 {
                     // still need to advance cursor
                     for word in s.split_whitespace() {
                         let w = self.measure(word, font_size);
-                        if cursor_x + w + 6 > win_width - margin_x {
+                        if cursor_x + w + 6 > canvas.width - margin_x {
                             cursor_x = margin_x;
                             cursor_y += self.line_height as i32;
                         }
@@ -215,18 +186,18 @@ impl Renderer {
                 while let Some(word) = words.next() {
                     let w = self.measure(word, font_size);
                     let is_last = words.peek().is_none();
-                    if cursor_x + w + 6 > win_width - margin_x && cursor_x > margin_x {
+                    if cursor_x + w + 6 > canvas.width - margin_x && cursor_x > margin_x {
                         cursor_x = margin_x;
                         cursor_y += self.line_height as i32;
                     }
-                    if cursor_y > viewport_y  && cursor_y < win_height as i32 {
-                        self.draw_str(word, cursor_x, cursor_y as usize, color, buf, win_width, win_height, font_size);
+                    if cursor_y > viewport_y  && cursor_y < canvas.height as i32 {
+                        self.draw_str(canvas, word, cursor_x, cursor_y as usize, color, font_size);
                         if span.underline {
                             let underline_space = if is_last {w} else {w+6};
-                            self.underline(cursor_x, y, underline_space, color, buf, win_width, win_height);   
+                            self.underline(canvas, cursor_x, cursor_y as usize, underline_space, color);
                         }
                         if !span.link.is_empty(){
-                            link_rects.push(LinkRect { x: cursor_x as u32, y: cursor_y as u32, height: win_height as u32, width: win_width as u32, href: span.link.to_owned(), z: None });
+                            link_rects.push(LinkRect { x: cursor_x as u32, y: cursor_y as u32, height: self.line_height as u32, width: w as u32, href: span.link.to_owned(), z: None });
                         }
                     }
                     cursor_x += w + 6; // 6px word gap
@@ -242,9 +213,7 @@ impl Renderer {
         &self,
         diags:     &[crate::parser::Diagnostic],
         y_start:   usize,
-        buf:       &mut [u32],
-        win_width: usize,
-        win_height: usize,
+        canvas:       &mut Canvas,
     ) {
         if diags.is_empty() { return; }
 
@@ -252,18 +221,18 @@ impl Renderer {
         let x = 40;
 
         // error panel header
-        self.fill_rect(x, y, win_width - x * 2, 2, ERROR_COLOR, buf, win_width, win_height);
+        canvas.fill_rect(x, y, canvas.width - x *2, 2, ERROR_COLOR);
         y += 8;
-        self.draw_str("Parse errors", x, y, ERROR_COLOR, buf, win_width, win_height, 16.0);
+        self.draw_str( canvas, "Parse errors", x, y, ERROR_COLOR, 16.0);
         y += 24;
 
         for diag in diags {
-            self.draw_str("●", x, y, ERROR_COLOR, buf, win_width, win_height, 16.0);
-            self.draw_str(&diag.message, x + 16, y, TEXT_COLOR, buf, win_width, win_height, 16.0);
+            self.draw_str(canvas, "●", x, y, ERROR_COLOR, 16.0);
+            self.draw_str(canvas, &diag.message, x + 16, y, TEXT_COLOR, 16.0);
             y += 20;
-            self.draw_str(&diag.hint, x + 16, y, DIM_COLOR, buf, win_width, win_height, 16.0);
+            self.draw_str(canvas,&diag.hint, x + 16, y, DIM_COLOR, 16.0);
             y += 28;
-            if y > win_height { break; }
+            if y > canvas.height { break; }
         }
     }
 
@@ -271,15 +240,13 @@ impl Renderer {
     pub fn render_debug_overlay(
         &self,
         dom:        &Dom,
-        buf:        &mut [u32],
-        win_width:  usize,
-        win_height: usize,
+        canvas:        &mut Canvas,
     ) {
         let ram_kb = dom.ram_bytes() / 1024;
         let label  = format!("DOM: {} nodes  |  RAM: {} KB", dom.len(), ram_kb);
-        let x      = win_width.saturating_sub(label.len() * 9 + 12);
-        let y      = win_height.saturating_sub(20);
-        self.draw_str(&label, x, y, RAM_COLOR, buf, win_width, win_height, 16.0);
+        let x      = canvas.width.saturating_sub(label.len() * 9 + 12);
+        let y      = canvas.height.saturating_sub(20);
+        self.draw_str(canvas, &label, x, y, RAM_COLOR, 16.0);
     }
 
     fn measure(&self, s: &str, size: f32) -> usize {
@@ -288,17 +255,13 @@ impl Renderer {
             m.advance_width as usize
         }).sum()
     }
-    pub fn chrome_renderer(
-        &self,
-        buf: &mut [u32],
-        win_width:  usize,
-        win_height: usize,
-        //height should be default 
-        mode: ChromeMode,
-    ) {
-        //make a simple box
-        self.fill_rect(0, 0, 30, 30, GREEN, buf, win_width, win_height);
+    pub fn chrome_renderer(&self, canvas: &mut Canvas, mode: &ChromeMode) {
+        if matches!(mode, ChromeMode::Hidden) {return; }
+        canvas.fill_rect(0, 0, canvas.width, CHROME_H, GREEN);
+        canvas.hline(0, CHROME_H - 1, canvas.width, DIM_COLOR);
+        canvas.rect_outline(8, 10, canvas.width - 16, CHROME_H - 20, DIM_COLOR  );
     }
+
 }
 
 // Alpha blend: src over dst
@@ -317,11 +280,14 @@ fn blend(dst: u32, src_color: u32, alpha: u32) -> u32 {
     0xFF000000 | (r << 16) | (g << 8) | b
 }
 pub enum ChromeMode {
-
     Anchored, //bar visible
     Overlay, //when it shows, when its between it and hidden
     Hidden, //no bar
 }
 
-
+impl ChromeMode {
+    pub fn page_top(&self) -> usize {
+        match self { ChromeMode::Anchored => CHROME_H, _ => 0}
+    }
+}
 
