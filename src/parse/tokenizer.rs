@@ -1,10 +1,11 @@
 // ============================================================
-//  macondo — parser
+//  macondo — tokenizer + parser
 //  Hand-rolled. No crates. Strict. Loud on errors.
-//  Your SIMD indexer lives here as the fast-path scanner.
+//  The SIMD indexer is the fast-path scanner.
 // ============================================================
 
-use crate::{dom::{Dom, NULL, Span, Tag}, renderer::LINK_COLOR};
+use crate::parse::dom::{Dom, NULL, Span, Tag};
+use crate::theme::LINK_COLOR;
 
 // ---- Diagnostics -------------------------------------------
 
@@ -266,15 +267,14 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
                     let italic    = parent_tag.as_ref().map(|t| matches!(t, Tag::I | Tag::Em)).unwrap_or(false);
                     let underline = stack.iter().rev()
                         .any(|(_, t, _, _)| matches!(t, Tag::U | Tag::A));
-                    // let underline = parent_tag.as_ref().map(|t| matches!(t, Tag::U | Tag::A)).unwrap_or(false);
-                    let link = stack.iter().rev() //i wonder if rev just iterates from last or really backwards the vector
+                    let link = stack.iter().rev()
                         .find(|(_, t, _, _)| *t == Tag::A)
                         .map(|(_, _, _, href)| href.clone())
                         .unwrap_or_default();
                     if !link.is_empty() {
-                        dom.push_text(parent, content, bold, italic, underline, link, Some(LINK_COLOR)); //should i put the colour here? feels like for a regular document the field will lowkey just repeated and thus doesn;t have much value
+                        dom.push_text(parent, content, bold, italic, underline, link, Some(LINK_COLOR));
                     } else {
-                    dom.push_text(parent, content, bold, italic, underline, link, None); //should i put the colour here? feels like for a regular document the field will lowkey just repeated and thus doesn;t have much value
+                        dom.push_text(parent, content, bold, italic, underline, link, None);
                     }
                 }
             }
@@ -282,7 +282,7 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
     }
 
     // anything still open at EOF is an error
-    for (_, tag, span, link ) in stack.into_iter().skip(1) {
+    for (_, tag, span, _link) in stack.into_iter().skip(1) {
         diags.push(Diagnostic::unclosed(tag, span));
     }
 

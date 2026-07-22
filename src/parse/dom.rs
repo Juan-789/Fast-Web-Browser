@@ -125,15 +125,15 @@ impl Tag {
     }
 
     pub fn is_void(&self) -> bool {
-        matches!(self, 
+        matches!(self,
             Tag::Img | Tag::Br | Tag::Hr | Tag::Input | Tag::Meta |
-            Tag::Link | Tag::Base | Tag::Source | Tag::Track | 
+            Tag::Link | Tag::Base | Tag::Source | Tag::Track |
             Tag::Wbr | Tag::Col
         )
     }
     pub fn swallow_contents(&self) -> bool {
         matches!(self,
-            Tag::Script | Tag::Style | Tag::Noscript | 
+            Tag::Script | Tag::Style | Tag::Noscript |
             Tag::Template | Tag::Iframe | Tag::Svg | Tag::Canvas
         )
     }

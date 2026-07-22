@@ -1,4 +1,7 @@
-use std::fmt::format;
+// ============================================================
+//  macondo — net
+//  tcp, tls, http/1.0. Fetches a URL and hands back the response body.
+// ============================================================
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use rustls::pki_types::ServerName;
@@ -57,7 +60,6 @@ pub enum NetworkError {
     Read(io::Error),
     InvalidUrl(String),
     BadResponse,
-
 }
 
 impl From<io::Error> for NetworkError {
@@ -68,7 +70,6 @@ impl From<io::Error> for NetworkError {
 
 pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
     //only positive results are like 200s, bad results go up to 500s
-    // let url = "https://seirdy.one/";
     let parsed = parse_url(url)?;
     let addr = format!("{}:{}", parsed.host, parsed.port);
     let tcp = TcpStream::connect(&addr).map_err(NetworkError::Connect)?;
@@ -104,5 +105,4 @@ pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
         .unwrap_or(0);
 
     Ok(raw[body_start..].to_vec())
-
 }
