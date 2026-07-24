@@ -44,4 +44,12 @@ impl App {
             self.scroll_y = 0;
         }
     }
+    pub fn focus_url_bar(&mut self) {
+        self.focus = Focus::UrlBar;
+        self.url_bar.text.clear();
+        self.url_bar.cursor = 0;
+    }
+    pub fn blur(&mut self) {
+        self.focus = Focus::Page;
+    }
 }

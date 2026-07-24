@@ -22,7 +22,7 @@ use winit::{
     window::WindowBuilder,
 };
 
-use app::App;
+use crate::app::{App, Focus};
 use input::Action;
 use paint::Canvas;
 use text::Text;
@@ -75,12 +75,56 @@ fn main() {
                     event: KeyEvent {
                         physical_key: PhysicalKey::Code(key),
                         state: winit::event::ElementState::Pressed,
+                        text: typed_char,
                         ..
                     }, ..
                 }, ..
             } => {
+                if matches!(app.focus, Focus::UrlBar) {
+                    match key {
+                        KeyCode::Escape => { app.blur(); }
+                        KeyCode::Enter  => {
+                            let url = app.url_bar.text.clone();
+                            app.blur();
+                            let resolved = nav::resolve_url(&app.url, &url);
+                            if !resolved.is_empty() {
+                                app.navigate_to(resolved);
+                                let w = window.inner_size().width as usize;
+                                display_list = layout::layout(&app.dom, w, &text);
+                            }
+                        }
+                        KeyCode::Backspace => {
+                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
+                                app.url_bar.cursor -= prev.len_utf8();
+                                app.url_bar.text.remove(app.url_bar.cursor);
+                            }
+                        }
+                        KeyCode::ArrowLeft => {
+                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
+                                app.url_bar.cursor -= prev.len_utf8();
+                            }
+                        }
+                        KeyCode::ArrowRight => {
+                            if let Some(next) = app.url_bar.text[app.url_bar.cursor..].chars().next() {
+                                app.url_bar.cursor += next.len_utf8();
+                            }
+                        }
+                        _ => {
+                            if let Some(t) = typed_char {
+                                for c in t.chars().filter(|c| !c.is_control()) {
+                                    app.url_bar.text.insert(app.url_bar.cursor, c);
+                                    app.url_bar.cursor += c.len_utf8();
+                                }
+                            }
+                        }   // printable chars — see note below
+                    }
+                    window.request_redraw();
+                    return;   // swallow — don't fall through to page keys
+                }
+
+                // page focus
                 match input::handle_key(key) {
-                    Some(Action::Exit) => elwt.exit(),
+                    Some(Action::Exit)        => elwt.exit(),
                     Some(Action::ScrollBy(dy)) => {
                         app.scroll_y = (app.scroll_y + dy).max(0);
                         window.request_redraw();
@@ -107,14 +151,35 @@ fn main() {
                     ..
                 }, ..
             } => {
-                let doc_y = mouse_y - app.chrome_mode.page_top() as i32 + app.scroll_y;
-                if let Some(Action::Navigate(href)) = input::hit_test(&display_list, mouse_x, doc_y) {
-                    println!("clicked: {}", href);
-                    let resolved = nav::resolve_url(&app.url, &href);
-                    if !resolved.is_empty() {
-                        app.navigate_to(resolved);
-                        window.request_redraw();
+                if mouse_y < app.chrome_mode.page_top() as i32 {
+                    // check which chrome element was clicked
+
+                    let (fx, fy, fw, fh) = chrome::url_field_rect(window.inner_size().width as usize);
+                    if mouse_x >= fx && mouse_x < fx + fw && mouse_y >= fy && mouse_y < fy + fh {
+                        app.focus = Focus::UrlBar;
+                    } else {
+                        // clicked chrome but not the field — blur the bar
+                        app.focus = Focus::Page;
                     }
+                    window.request_redraw();
+                    return;
+                }
+
+                let doc_y = mouse_y - app.chrome_mode.page_top() as i32 + app.scroll_y; //the top of the doc
+                match input::hit_test(&display_list, mouse_x, doc_y) {
+                    Some(Action::Navigate(href)) => {
+                        println!("clicked: {}", href);
+                        let resolved = nav::resolve_url(&app.url, &href);
+                        if !resolved.is_empty() {
+                            app.navigate_to(resolved);
+                            window.request_redraw();
+                        }
+                    }
+                    Some(Action::TextboxClick) => {
+                        println!("clicked: TextboxClick");
+                    }
+                    None => {}
+                    _ => {}
                 }
             }
 
@@ -144,7 +209,7 @@ fn main() {
 
                 display_list = layout::layout(&app.dom, width, &text);
                 paint::paint(&display_list, &mut canvas, &text, app.scroll_y, app.chrome_mode.page_top());
-                chrome::paint_chrome(&mut canvas, &app.chrome_mode);
+                chrome::paint_chrome(&mut canvas, &app.chrome_mode, &app.focus, &app.url_bar, &text);
 
                 if !app.diags.is_empty() {
                     paint::paint_diagnostics(&app.diags, height / 2, &mut canvas, &text);

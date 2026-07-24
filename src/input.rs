@@ -11,6 +11,7 @@ use crate::layout::DisplayList;
 pub enum Action {
     Navigate(String),
     ScrollBy(i32),
+    TextboxClick,
     Exit,
 }
 
@@ -19,6 +20,9 @@ pub enum Action {
 pub fn hit_test(dl: &DisplayList, doc_x: i32, doc_y: i32) -> Option<Action> {
     for run in &dl.runs {
         let Some(href) = &run.link else { continue };
+        let top    = run.y - run.font_size as i32;
+        let bottom = run.y + (run.font_size * 0.3) as i32; // a little descent
+
         if doc_x >= run.x && doc_x < run.x + run.width
             && doc_y <= run.y && doc_y > run.y - run.font_size as i32 {
             return Some(Action::Navigate(href.clone()));
