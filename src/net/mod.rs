@@ -3,10 +3,11 @@
 //  tcp, tls, http/1.0. Fetches a URL and hands back the response body.
 // ============================================================
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs, SocketAddr};
+use std::time::Duration;
 use rustls::pki_types::ServerName;
 use rustls_native_certs::load_native_certs;
-use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use rustls::{ClientConfig, ClientConnection, StreamOwned, server};
 use std::sync::Arc;
 
 enum Scheme { Http, Https }
@@ -59,6 +60,8 @@ pub enum NetworkError {
     Write(io::Error),
     Read(io::Error),
     InvalidUrl(String),
+    DnsResolutionFailed(String),
+    ConnectionFailed(String),
     BadResponse,
 }
 
@@ -90,8 +93,10 @@ pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
         Scheme::Https => {
             let server_name = ServerName::try_from(parsed.host.clone())
                 .map_err(|_| NetworkError::InvalidUrl(parsed.host.clone()))?;
-            let conn = ClientConnection::new(tls_config(), server_name)
+            let conn = ClientConnection::new(tls_config(), server_name.clone())
                 .map_err(|_| NetworkError::BadResponse)?;
+            println!("here? {:?} {:?}", server_name.clone(), &conn);
+
             let mut stream = StreamOwned::new(conn, tcp);
             stream.write_all(request.as_bytes()).map_err(NetworkError::Write)?;
             stream.read_to_end(&mut raw).map_err(NetworkError::Read)?;
@@ -105,4 +110,26 @@ pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
         .unwrap_or(0);
 
     Ok(raw[body_start..].to_vec())
+}
+
+pub fn dns_lookup(host: &str, port: u16) -> Result<Vec<SocketAddr>, NetworkError>{
+    //ipv6 is ::1::443
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| NetworkError::DnsResolutionFailed(e.to_string()))?
+        .collect::<Vec<SocketAddr>>();
+    
+    if addrs.is_empty() {
+    return Err(NetworkError::DnsResolutionFailed(host.to_string()))
+    } 
+
+    Ok(addrs)
+}
+
+
+
+pub fn tcp_connect(addr: SocketAddr, timeout: Duration) -> Result<TcpStream, NetworkError> {
+    let tcp = TcpStream::connect_timeout(&addr, timeout)
+        .map_err(NetworkError::Connect)?;
+    Ok(tcp)
 }

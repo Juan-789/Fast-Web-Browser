@@ -49,7 +49,7 @@ impl App {
         self.url_bar.text.clear();
         self.url_bar.cursor = 0;
     }
-    pub fn blur(&mut self) {
+    pub fn blur(&mut self) { //leave focus
         self.focus = Focus::Page;
     }
 }

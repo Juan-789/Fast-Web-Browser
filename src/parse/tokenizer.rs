@@ -212,6 +212,7 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
 // ---- Parser (tokens → flat DOM) ----------------------------
 
 pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
+    println!("parse");
     let tokens = tokenize(src);
     let mut dom  = Dom::new();
     let mut diags: Vec<Diagnostic> = Vec::new();

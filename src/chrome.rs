@@ -32,19 +32,6 @@ impl UrlBar {
     }
 }
 
-// pub fn paint_chrome(canvas: &mut Canvas, mode: &ChromeMode, focus: &Focus) {
-//     if matches!(mode, ChromeMode::Hidden) { return; }
-//     let (fx, fy, fw, fh) = url_field_rect(canvas.width);
-//     canvas.fill_rect(fx as usize, fy as usize, fw as usize, fh as usize, FIELD_BG);
-//     canvas.rect_outline(fx as usize, fy as usize, fw as usize, fh as usize, DIM_COLOR);
-//     let outline = if matches!(focus, Focus::UrlBar) { ERROR_COLOR } else { DIM_COLOR };
- 
-//     canvas.fill_rect(0, 0, canvas.width, CHROME_H, CHROME_BG);
-//     canvas.hline(0, CHROME_H - 1, canvas.width, DIM_COLOR);
-
-//     canvas.rect_outline(8, 10, canvas.width - 16, CHROME_H - 20, DIM_COLOR);
-// }
-
 pub fn paint_chrome(canvas: &mut Canvas, mode: &ChromeMode, focus: &Focus, bar: &UrlBar, text: &Text) {
     if matches!(mode, ChromeMode::Hidden) { return; }
     canvas.fill_rect(0, 0, canvas.width, CHROME_H, CHROME_BG);

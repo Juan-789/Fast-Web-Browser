@@ -84,10 +84,15 @@ fn main() {
                     match key {
                         KeyCode::Escape => { app.blur(); }
                         KeyCode::Enter  => {
+                            println!("I'm feeling lucky!");
                             let url = app.url_bar.text.clone();
-                            app.blur();
-                            let resolved = nav::resolve_url(&app.url, &url);
-                            if !resolved.is_empty() {
+                            println!("url: {}", url);
+                            app.blur(); //resolved just formats relative links, bad name
+                            // let resolved = nav::resolve_url(&app.url, &url);
+                            let resolved = nav::url_fixup(&url);//make a flag here or something
+                            println!("res: {}", &resolved);
+                            if !resolved.is_empty() {//i dont like this
+                                // (resolved)
                                 app.navigate_to(resolved);
                                 let w = window.inner_size().width as usize;
                                 display_list = layout::layout(&app.dom, w, &text);
@@ -114,6 +119,8 @@ fn main() {
                                 for c in t.chars().filter(|c| !c.is_control()) {
                                     app.url_bar.text.insert(app.url_bar.cursor, c);
                                     app.url_bar.cursor += c.len_utf8();
+                                    println!("{}", app.url_bar.text);
+                            
                                 }
                             }
                         }   // printable chars — see note below
@@ -169,7 +176,7 @@ fn main() {
                 match input::hit_test(&display_list, mouse_x, doc_y) {
                     Some(Action::Navigate(href)) => {
                         println!("clicked: {}", href);
-                        let resolved = nav::resolve_url(&app.url, &href);
+                        let resolved = nav::resolve_relative_url(&app.url, &href);
                         if !resolved.is_empty() {
                             app.navigate_to(resolved);
                             window.request_redraw();
