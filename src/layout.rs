@@ -35,10 +35,9 @@ pub fn layout(dom: &Dom, viewport_w: usize, text: &Text) -> DisplayList {
 
         if (style.is_block || matches!(tag, Tag::Br)) && cursor_x > margin_x {
             cursor_x = margin_x;
-            cursor_y += style.line_height as i32;
+            cursor_y += style.line_height.round() as i32;
         }
-
-        for span in dom.text_of(node_id) {
+        for span in dom.text_data_of(node_id) {
             let bytes = dom.text_bytes(span);
             let s = std::str::from_utf8(bytes).unwrap_or("?");
             let color = span.color.unwrap_or(if span.bold { theme::TEXT_COLOR } else { theme::DIM_COLOR });
@@ -64,6 +63,12 @@ pub fn layout(dom: &Dom, viewport_w: usize, text: &Text) -> DisplayList {
                 cursor_x += w + 6; // 6px word gap
             }
         }
+        if style.is_block {
+            cursor_y += style.margin_bottom.round() as i32;
+        }
+
+        // cursor_y += style.margin_bottom;
+
     }
 
     DisplayList { runs }

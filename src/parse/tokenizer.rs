@@ -273,9 +273,9 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
                         .map(|(_, _, _, href)| href.clone())
                         .unwrap_or_default();
                     if !link.is_empty() {
-                        dom.push_text(parent, content, bold, italic, underline, link, Some(LINK_COLOR));
+                        dom.push_text_node(parent, content, token.span, bold, italic, underline, link, Some(LINK_COLOR));
                     } else {
-                        dom.push_text(parent, content, bold, italic, underline, link, None);
+                        dom.push_text_node(parent, content, token.span, bold, italic, underline, link, None);
                     }
                 }
             }

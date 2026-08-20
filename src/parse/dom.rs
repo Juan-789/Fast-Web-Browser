@@ -27,6 +27,7 @@ pub enum Tag {
     // internal
     Unknown(String),
     Root,
+    Text,
 }
 
 impl Tag {
@@ -141,7 +142,7 @@ impl Tag {
 
 // Source location — every node carries this for error diagnostics
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Span {
+pub struct Span {   // what the node spans.
     pub byte_start: u32,
     pub byte_end:   u32,
     pub line:       u32,
@@ -150,7 +151,7 @@ pub struct Span {
 
 // Inline text span — rich text inside any node (your fix for HTML's broken content model)
 #[derive(Debug, Clone)]
-pub struct TextSpan {
+pub struct TextData {
     pub text_start: u32,   // offset into Dom::text_buf
     pub text_len:   u32,
     pub bold:       bool,
@@ -177,7 +178,7 @@ pub struct Dom {
     pub attr_vals:    Vec<(u32, u32)>,  // (offset, len) into string_buf
 
     // rich text content — bump allocated
-    pub text_spans:   Vec<Vec<TextSpan>>, // per node (empty if not a text container)
+    pub text_data:   Vec<Option<TextData>>, // per node (empty if not a text container)
     pub text_buf:     Vec<u8>,            // all text concatenated, no nulls
 
     // diagnostics
@@ -197,7 +198,7 @@ impl Dom {
             attr_ranges:  Vec::with_capacity(1024),
             attr_keys:    Vec::new(),
             attr_vals:    Vec::new(),
-            text_spans:   Vec::with_capacity(1024),
+            text_data:   Vec::with_capacity(1024),
             text_buf:     Vec::with_capacity(16 * 1024),
             spans:        Vec::with_capacity(1024),
             string_buf:   Vec::with_capacity(4 * 1024),
@@ -216,7 +217,7 @@ impl Dom {
         self.attr_ranges.clear();
         self.attr_keys.clear();
         self.attr_vals.clear();
-        self.text_spans.clear();
+        self.text_data.clear();
         self.text_buf.clear();
         self.spans.clear();
         self.string_buf.clear();
@@ -233,7 +234,7 @@ impl Dom {
         self.first_child.push(NULL);
         self.next_sibling.push(NULL);
         self.attr_ranges.push((0, 0));
-        self.text_spans.push(Vec::new());
+        self.text_data.push(None);
         self.spans.push(span);
 
         // wire into parent's child list
@@ -254,25 +255,24 @@ impl Dom {
     }
 
     // Append a rich text span to a node — works on EVERY node, no exceptions
-    pub fn push_text(&mut self, node: u32, text: &[u8], bold: bool, italic: bool, underline: bool, link: String, color: Option<u32>) {
+    pub fn push_text_node(&mut self, parent: u32, text: &[u8], span: Span, bold: bool, italic: bool, 
+        underline: bool, link: String, color: Option<u32>)-> u32 {
         let start = self.text_buf.len() as u32;
         self.text_buf.extend_from_slice(text);
-        self.text_spans[node as usize].push(TextSpan {
+        let node = self.push_node(Tag::Text, parent, span);
+        self.text_data[node as usize] = Some(TextData {
             text_start: start,
-            text_len:   text.len() as u32,
-            bold,
-            italic,
-            underline,
-            link,
-            color,
+            text_len: text.len() as u32,
+            bold, italic, underline, link, color,
         });
+        node
     }
 
-    pub fn text_of(&self, node: u32) -> impl Iterator<Item = &TextSpan> {
-        self.text_spans[node as usize].iter()
+    pub fn text_data_of(&self, node: u32) -> Option <&TextData> {
+        self.text_data[node as usize].as_ref()
     }
 
-    pub fn text_bytes(&self, span: &TextSpan) -> &[u8] {
+    pub fn text_bytes(&self, span: &TextData) -> &[u8] {
         let s = span.text_start as usize;
         let e = s + span.text_len as usize;
         &self.text_buf[s..e]
