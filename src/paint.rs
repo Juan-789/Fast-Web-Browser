@@ -1,13 +1,65 @@
 // ============================================================
 //  macondo — paint
-//  Writes u32 ARGB pixels into a flat buffer. Turns a DisplayList
-//  into pixels; owns nothing about layout or navigation.
+//  Phase 4: LayoutTree -> DisplayList. Walks the box tree emitting
+//  TextRuns — no geometry decisions here, only reading positions
+//  build_layout_tree already computed. The f32 -> i32 rounding
+//  happens once, right here, at the boundary into pixel space.
+//
+//  `rasterize` is the separate, later step that actually writes
+//  u32 ARGB pixels from a DisplayList; it owns nothing about
+//  layout or navigation and runs every frame (scroll included).
 // ============================================================
-use crate::layout::DisplayList;
+use crate::layout::{BoxKind, LayoutTree};
 use crate::parse::dom::Dom;
 use crate::parse::Diagnostic;
+use crate::style::ComputedStyle;
 use crate::text::Text;
 use crate::theme;
+
+pub struct TextRun {
+    pub x:         i32,
+    pub y:         i32,     // document-space baseline
+    pub text:      String,
+    pub width:     i32,
+    pub font_size: f32,
+    pub color:     u32,
+    pub underline: bool,
+    pub link:      Option<String>,
+}
+
+pub struct DisplayList {
+    pub runs: Vec<TextRun>,
+}
+
+// Walk the box tree and emit one TextRun per Word box. All geometry was
+// already decided in phase 3 — this only reads it and resolves per-word
+// style (color/underline/link) from the box's owning DOM node.
+pub fn paint(tree: &LayoutTree, dom: &Dom, styles: &[ComputedStyle]) -> DisplayList {
+    let mut runs = Vec::new();
+
+    for id in tree.iter_preorder() {
+        let bx = &tree.boxes[id as usize];
+        if bx.kind != BoxKind::Word { continue; }
+
+        let node = bx.node_id.expect("Word box must reference its owning text node");
+        let computed = &styles[node as usize];
+        let bytes = &dom.text_buf[bx.text_start as usize..(bx.text_start + bx.text_len) as usize];
+        let text = std::str::from_utf8(bytes).unwrap_or("?").to_string();
+
+        runs.push(TextRun {
+            x: bx.x.round() as i32,
+            y: bx.y.round() as i32,
+            text,
+            width: bx.width.round() as i32,
+            font_size: computed.inherited.font_size,
+            color: computed.inherited.color,
+            underline: computed.inherited.underline,
+            link: computed.link.clone(),
+        });
+    }
+
+    DisplayList { runs }
+}
 
 pub struct Canvas<'a> {
     pub buf: &'a mut [u32],
@@ -63,10 +115,11 @@ fn blend(dst: u32, src_color: u32, alpha: u32) -> u32 {
     0xFF000000 | (r << 16) | (g << 8) | b
 }
 
-// Paint a laid-out page: clears the page area, draws every run in view,
+// Rasterize a DisplayList: clears the page area, draws every run in view,
 // applying the current scroll offset. `viewport_y` is where the page
-// starts below the chrome.
-pub fn paint(dl: &DisplayList, canvas: &mut Canvas, text: &Text, scroll_y: i32, viewport_y: usize) {
+// starts below the chrome. Runs every frame — scrolling never touches
+// layout or paint, only this and the scroll_y it's given.
+pub fn rasterize(dl: &DisplayList, canvas: &mut Canvas, text: &Text, scroll_y: i32, viewport_y: usize) {
     canvas.buf[canvas.width * viewport_y..].fill(theme::BG_COLOR);
     let viewport_y = viewport_y as i32;
 

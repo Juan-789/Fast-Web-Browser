@@ -6,6 +6,7 @@ mod input;
 mod layout;
 mod nav;
 mod net;
+mod page;
 mod paint;
 mod parse;
 mod style;
@@ -23,24 +24,30 @@ use winit::{
 };
 
 use crate::app::{App, Focus};
+use crate::page::Page;
 use input::Action;
 use paint::Canvas;
 use text::Text;
 
 fn main() {
     let start_url = "https://seirdy.one/".to_owned();
-    let (dom, diags) = nav::navigate(&start_url).expect("initial navigation failed");
+    let text = Text::new();
 
-    println!("Parsed {} nodes", dom.len());
-    if !diags.is_empty() {
+    let init_width = 1024.0;
+    let mut page = Page::new();
+    let bytes = nav::fetch(&start_url).expect("initial navigation failed");
+    page.navigate(&bytes, init_width, &text);
+
+    println!("Parsed {} nodes", page.dom.len());
+    if !page.diags.is_empty() {
         println!("\n── Parse diagnostics ──────────────────");
-        for d in &diags {
+        for d in &page.diags {
             println!("  * {}", d.message);
             println!("    hint: {}", d.hint);
         }
     }
 
-    let mut app = App::new(start_url, dom, diags);
+    let mut app = App::new(start_url, page, init_width as usize);
 
     // --- window setup ----------------------------------------------------
     let event_loop = EventLoop::new().expect("Failed to create event loop");
@@ -57,8 +64,6 @@ fn main() {
     let mut surface = softbuffer::Surface::new(&context, window.clone())
         .expect("Failed to create softbuffer surface");
 
-    let text = Text::new();
-    let mut display_list = layout::layout(&app.dom, 1024, &text);
     let mut mouse_x: i32 = 0;
     let mut mouse_y: i32 = 0;
 
@@ -92,10 +97,8 @@ fn main() {
                             let resolved = nav::url_fixup(&url);//make a flag here or something
                             println!("res: {}", &resolved);
                             if !resolved.is_empty() {//i dont like this
-                                // (resolved)
-                                app.navigate_to(resolved);
-                                let w = window.inner_size().width as usize;
-                                display_list = layout::layout(&app.dom, w, &text);
+                                let w = window.inner_size().width as f32;
+                                app.navigate_to(resolved, w, &text);
                             }
                         }
                         KeyCode::Backspace => {
@@ -120,7 +123,7 @@ fn main() {
                                     app.url_bar.text.insert(app.url_bar.cursor, c);
                                     app.url_bar.cursor += c.len_utf8();
                                     println!("{}", app.url_bar.text);
-                            
+
                                 }
                             }
                         }   // printable chars — see note below
@@ -133,7 +136,8 @@ fn main() {
                 match input::handle_key(key) {
                     Some(Action::Exit)        => elwt.exit(),
                     Some(Action::ScrollBy(dy)) => {
-                        app.scroll_y = (app.scroll_y + dy).max(0);
+                        let y = app.page.scroll_y + dy;
+                        app.page.set_scroll(y);
                         window.request_redraw();
                     }
                     _ => {}
@@ -147,7 +151,8 @@ fn main() {
                     MouseScrollDelta::LineDelta(_, y) => -(y * 40.0) as i32,
                     MouseScrollDelta::PixelDelta(pos) => -pos.y as i32,
                 };
-                app.scroll_y = (app.scroll_y + dy).max(0);
+                let y = app.page.scroll_y + dy;
+                app.page.set_scroll(y);
                 window.request_redraw();
             }
 
@@ -172,13 +177,14 @@ fn main() {
                     return;
                 }
 
-                let doc_y = mouse_y - app.chrome_mode.page_top() as i32 + app.scroll_y; //the top of the doc
-                match input::hit_test(&display_list, mouse_x, doc_y) {
+                let doc_y = mouse_y - app.chrome_mode.page_top() as i32 + app.page.scroll_y; //the top of the doc
+                match input::hit_test(&app.page.display, mouse_x, doc_y) {
                     Some(Action::Navigate(href)) => {
                         println!("clicked: {}", href);
                         let resolved = nav::resolve_relative_url(&app.url, &href);
                         if !resolved.is_empty() {
-                            app.navigate_to(resolved);
+                            let w = window.inner_size().width as f32;
+                            app.navigate_to(resolved, w, &text);
                             window.request_redraw();
                         }
                     }
@@ -210,18 +216,21 @@ fn main() {
                     NonZeroU32::new(size.height).unwrap(),
                 ).unwrap();
 
+                // Phases 3-4 only re-run when the viewport width actually
+                // changed — a pure scroll redraw never reaches build_layout_tree.
+                app.resize_if_needed(width, &text);
+
                 let mut buffer = surface.buffer_mut().unwrap();
                 let buf: &mut [u32] = &mut buffer;
                 let mut canvas = Canvas { buf, width, height };
 
-                display_list = layout::layout(&app.dom, width, &text);
-                paint::paint(&display_list, &mut canvas, &text, app.scroll_y, app.chrome_mode.page_top());
+                paint::rasterize(&app.page.display, &mut canvas, &text, app.page.scroll_y, app.chrome_mode.page_top());
                 chrome::paint_chrome(&mut canvas, &app.chrome_mode, &app.focus, &app.url_bar, &text);
 
-                if !app.diags.is_empty() {
-                    paint::paint_diagnostics(&app.diags, height / 2, &mut canvas, &text);
+                if !app.page.diags.is_empty() {
+                    paint::paint_diagnostics(&app.page.diags, height / 2, &mut canvas, &text);
                 }
-                paint::paint_debug_overlay(&app.dom, &mut canvas, &text);
+                paint::paint_debug_overlay(&app.page.dom, &mut canvas, &text);
 
                 buffer.present().unwrap();
             }

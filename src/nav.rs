@@ -3,16 +3,14 @@ use std::net::SocketAddr;
 use std::time::Duration;
 // ============================================================
 //  macondo — nav
-//  navigate(url): fixup -> fetch -> parse. Style/layout happen at
-//  render time (viewport-dependent). History: later.
+//  fetch(url): raw bytes only. Parsing, style, and layout are all
+//  Page's job (Page::navigate) — nav doesn't touch the pipeline.
+//  History: later.
 // ============================================================
 use crate::net::{self, NetworkError};
-use crate::parse::{self, dom::Dom, Diagnostic};
 
-pub fn navigate(url: &str) -> Result<(Dom, Vec<Diagnostic>), NetworkError> {
-    let html = net::fetch_website_html(url)?;
-    println!("navigate {:?}", &html);
-    Ok(parse::parse(&html))
+pub fn fetch(url: &str) -> Result<Vec<u8>, NetworkError> {
+    net::fetch_website_html(url)
 }
 
 // Resolve a link's href against the page it was found on.

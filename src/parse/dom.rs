@@ -154,11 +154,6 @@ pub struct Span {   // what the node spans.
 pub struct TextData {
     pub text_start: u32,   // offset into Dom::text_buf
     pub text_len:   u32,
-    pub bold:       bool,
-    pub italic:     bool,
-    pub underline:  bool,
-    pub link:       String,
-    pub color:      Option<u32>, // ARGB
 }
 
 pub const NULL: u32 = u32::MAX; // no parent / no sibling / no child
@@ -255,17 +250,42 @@ impl Dom {
     }
 
     // Append a rich text span to a node — works on EVERY node, no exceptions
-    pub fn push_text_node(&mut self, parent: u32, text: &[u8], span: Span, bold: bool, italic: bool, 
-        underline: bool, link: String, color: Option<u32>)-> u32 {
+    pub fn push_text_node(&mut self, parent: u32, text: &[u8], span: Span) -> u32 {
         let start = self.text_buf.len() as u32;
         self.text_buf.extend_from_slice(text);
         let node = self.push_node(Tag::Text, parent, span);
         self.text_data[node as usize] = Some(TextData {
             text_start: start,
             text_len: text.len() as u32,
-            bold, italic, underline, link, color,
         });
         node
+    }
+
+    // Bump-allocate an attribute list into string_buf and wire up this node's range.
+    pub fn push_attrs(&mut self, node: u32, attrs: &[(Vec<u8>, Vec<u8>)]) {
+        let start = self.attr_keys.len() as u32;
+        for (k, v) in attrs {
+            let k_off = self.string_buf.len() as u32;
+            self.string_buf.extend_from_slice(k);
+            self.attr_keys.push((k_off, k.len() as u32));
+
+            let v_off = self.string_buf.len() as u32;
+            self.string_buf.extend_from_slice(v);
+            self.attr_vals.push((v_off, v.len() as u32));
+        }
+        self.attr_ranges[node as usize] = (start, attrs.len() as u32);
+    }
+
+    pub fn attr(&self, node: u32, key: &[u8]) -> Option<&[u8]> {
+        let (start, count) = self.attr_ranges[node as usize];
+        for i in start..start + count {
+            let (k_off, k_len) = self.attr_keys[i as usize];
+            if &self.string_buf[k_off as usize..(k_off + k_len) as usize] == key {
+                let (v_off, v_len) = self.attr_vals[i as usize];
+                return Some(&self.string_buf[v_off as usize..(v_off + v_len) as usize]);
+            }
+        }
+        None
     }
 
     pub fn text_data_of(&self, node: u32) -> Option <&TextData> {

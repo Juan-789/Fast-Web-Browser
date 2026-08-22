@@ -6,7 +6,7 @@
 // ============================================================
 use winit::keyboard::KeyCode;
 
-use crate::layout::DisplayList;
+use crate::paint::DisplayList;
 
 pub enum Action {
     Navigate(String),
