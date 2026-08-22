@@ -4,7 +4,7 @@
 //  tree in f32 document space. No scroll, no viewport offset, no
 //  pixels, no TextRuns — paint.rs walks this tree to build those.
 // ============================================================
-use crate::parse::dom::{Dom, NULL};
+use crate::parse::dom::{Dom, Tag, NULL};
 use crate::style::{ComputedStyle, Display};
 use crate::text::Text;
 
@@ -68,38 +68,71 @@ impl LayoutTree {
         0u32..self.boxes.len() as u32
     }
 
-    pub fn dump(&self, dom: &Dom, styles: &[ComputedStyle]) {
-        if !self.boxes.is_empty() {
-            self.dump_node(0, 0, dom, styles);
+    // JSON Lines, one object per DOM *element* — same shape as what
+    // Chrome's DevTools console gives you for
+    // `[...document.querySelectorAll('*')].map(el => ({...}))`:
+    // tag/x/y/w/h/fs/mt/mb/disp, document-space coordinates. Meant to be
+    // diffed against that output, not eyeballed.
+    //
+    // querySelectorAll('*') returns elements only — no text nodes (they
+    // have no getBoundingClientRect) — so Tag::Root and Tag::Text are
+    // skipped here too. An element with Display::None has no LayoutBox
+    // (build_layout_tree skips the whole subtree), which we report as
+    // x=y=w=h=0 — the same thing getBoundingClientRect() returns for a
+    // display:none element in Chrome.
+    pub fn dump(&self, dom: &Dom, styles: &[ComputedStyle]) -> String {
+        let mut box_for_node: Vec<Option<u32>> = vec![None; dom.len()];
+        for (i, bx) in self.boxes.iter().enumerate() {
+            if let (Some(n), BoxKind::Block | BoxKind::Inline) = (bx.node_id, bx.kind) {
+                box_for_node[n as usize] = Some(i as u32);
+            }
+        }
+
+        let mut out = String::new();
+        for id in dom.iter_preorder() {
+            let tag = &dom.tags[id as usize];
+            if matches!(tag, Tag::Root | Tag::Text) { continue; }
+
+            let computed = &styles[id as usize];
+            let (x, y, w, h) = box_for_node[id as usize]
+                .map(|b| { let bx = &self.boxes[b as usize]; (bx.x, bx.y, bx.width, bx.height) })
+                .unwrap_or((0.0, 0.0, 0.0, 0.0));
+
+            let disp = match computed.reset.display {
+                Display::Block  => "block",
+                Display::Inline => "inline",
+                Display::None   => "none",
+            };
+
+            out.push_str(&format!(
+                r#"{{"tag":"{}","x":{},"y":{},"w":{},"h":{},"fs":"{}px","mt":"{}px","mb":"{}px","disp":"{}"}}"#,
+                json_escape(&tag.html_name()),
+                x, y, w, h,
+                computed.inherited.font_size,
+                computed.reset.margin_top,
+                computed.reset.margin_bottom,
+                disp,
+            ));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"'  => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
         }
     }
-
-    fn dump_node(&self, id: u32, depth: usize, dom: &Dom, styles: &[ComputedStyle]) {
-        let bx = &self.boxes[id as usize];
-        let indent = "  ".repeat(depth);
-        let tag = bx.node_id
-            .map(|n| format!("{:?}", dom.tags[n as usize]))
-            .unwrap_or_else(|| "anon".to_string());
-        let font_size = bx.node_id
-            .map(|n| format!("{:.1}", styles[n as usize].inherited.font_size))
-            .unwrap_or_else(|| "-".to_string());
-        let text = if bx.kind == BoxKind::Word {
-            std::str::from_utf8(&dom.text_buf[bx.text_start as usize..(bx.text_start + bx.text_len) as usize])
-                .unwrap_or("?")
-        } else {
-            ""
-        };
-        println!(
-            "{indent}<{tag}> {:?} x={:.1} y={:.1} w={:.1} h={:.1} font={} {:?}",
-            bx.kind, bx.x, bx.y, bx.width, bx.height, font_size, text
-        );
-
-        let mut child = bx.first_child;
-        while child != NULL {
-            self.dump_node(child, depth + 1, dom, styles);
-            child = self.boxes[child as usize].next_sibling;
-        }
-    }
+    out
 }
 
 // Threaded through the whole recursive build — one flow, like the old flat

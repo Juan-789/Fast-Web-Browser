@@ -138,6 +138,15 @@ impl Tag {
             Tag::Template | Tag::Iframe | Tag::Svg | Tag::Canvas
         )
     }
+
+    // The lowercase HTML tag name, matching `Element.tagName.toLowerCase()` —
+    // used to compare our layout dump against a browser's.
+    pub fn html_name(&self) -> String {
+        match self {
+            Tag::Unknown(name) => name.clone(),
+            other => format!("{:?}", other).to_lowercase(),
+        }
+    }
 }
 
 // Source location — every node carries this for error diagnostics

@@ -68,6 +68,13 @@ impl Page {
     pub fn set_scroll(&mut self, y: i32) {
         self.scroll_y = y.max(0);
     }
+
+    // JSON Lines dump of the current layout, for diffing against a
+    // browser's resolved geometry. Needs layout + styles, so it hangs off
+    // Page (post-navigate), not the navigation path itself.
+    pub fn dump(&self) -> String {
+        self.layout.dump(&self.dom, &self.styles)
+    }
 }
 
 #[cfg(test)]

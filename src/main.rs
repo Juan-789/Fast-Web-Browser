@@ -19,7 +19,7 @@ use std::rc::Rc;
 use winit::{
     event::{Event, WindowEvent, KeyEvent, MouseScrollDelta},
     event_loop::{EventLoop, ControlFlow},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::WindowBuilder,
 };
 
@@ -66,6 +66,7 @@ fn main() {
 
     let mut mouse_x: i32 = 0;
     let mut mouse_y: i32 = 0;
+    let mut modifiers = ModifiersState::empty();
 
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Wait);
@@ -85,6 +86,19 @@ fn main() {
                     }, ..
                 }, ..
             } => {
+                // Debug: dump the current page's resolved layout as JSON
+                // Lines, diffable against Chrome DevTools' equivalent
+                // querySelectorAll('*') dump. Works regardless of focus.
+                if modifiers.control_key() && key == KeyCode::KeyD {
+                    let dump = app.page.dump();
+                    let line_count = dump.lines().count();
+                    match std::fs::write("macondo_dump.ndjson", &dump) {
+                        Ok(())   => println!("dumped {line_count} elements to macondo_dump.ndjson"),
+                        Err(err) => eprintln!("failed to write macondo_dump.ndjson: {err}"),
+                    }
+                    return;
+                }
+
                 if matches!(app.focus, Focus::UrlBar) {
                     match key {
                         KeyCode::Escape => { app.blur(); }
@@ -199,6 +213,10 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::CursorMoved { position, .. }, .. } => {
                 mouse_x = position.x as i32;
                 mouse_y = position.y as i32;
+            }
+
+            Event::WindowEvent { event: WindowEvent::ModifiersChanged(m), .. } => {
+                modifiers = m.state();
             }
 
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
