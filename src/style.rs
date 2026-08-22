@@ -106,7 +106,9 @@ fn ua_defaults(tag: &Tag, inherited: Inherited, href: Option<&[u8]>) -> Computed
             },
             link: None,
         },
-        Tag::Div | Tag::Li | Tag::Body | Tag::Html => ComputedStyle {
+        Tag::Div | Tag::Li | Tag::Body | Tag::Html | Tag::Header | Tag::Footer | Tag::Nav | Tag::Main | Tag::Article | 
+        Tag::Section | Tag::Aside        
+        => ComputedStyle {
             inherited,
             reset: Reset { display: Display::Block, ..Default::default() },
             link: None,
