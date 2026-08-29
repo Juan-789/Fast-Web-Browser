@@ -1,36 +1,17 @@
-# Macondo
+# Fast-Web-Browser
+## What?
+This web browser (has no name), is a project where I explore how modern web browsers are 
+made by making my own with some ideas and principles behind it, one thing I'm very keen of this web browser is to make it light, lowkey seeing an empty chrome tab taking 100s of MBs PMO, and I do wonder at what point did we normalize the concept that a tab should take 100s of MBs, to me it sounds slightly ridiculous but maybe by the end of this I'll just be like them, idk what I'm, doing but I'm sure that's what they call learning. To call this web browser anything near to a modern web browser will be something that will take years... But I'm just a curious guy, and I'm trying to implement majority of this by hand.
 
-A handmade web browser written in Rust.  
-No JavaScript. No committees. No bloat.  
-Named after the town García Márquez built from nothing — a world on its own terms.
+## by hand?
+Yep, just like in the B.C.(before chat) era, I'm typing code however I am indeed A.I. assisted, one thing that I also mean by this is that many things I am just re-implementing from almost scratch, the criteria for me making something myself instead of importing is because I find things interesting, if I find it not interesting or maybe a massive slow down then I will add said crate otherwise I just write it myself.
 
-Every parser, every layout algorithm, every pixel routine is written by hand.  
-No HTML parser crates. No HTTP client crates. No JS engine.  
-Every line is mine.
 
----
+## why?
+The web browser is the most ubiquitous piece of sw you had to type into the search bar github and not even without you finishing the sites name it suggests you a site that you've been a couple or more times, in which you can share code with the world, you can also call people through google meet, collab in a paper with peers in real-time, and even play multiplayer games or used to at least. Anyways the point to make is that it does a lot and we just think its normal when I believe is probably the best piece of sw and probably the back bone of our society. 
 
-## Philosophy
-
-Modern browsers are built by committees to run the broken web.  
-Chrome uses a gigabyte of RAM to show you a blog post.  
-JavaScript was written in 10 days in 1995. We've been paying for it since.
-
-Macondo is built on opposite principles.
-
-**Article I**  
-This browser does not patch your mistakes.  
-If your markup is wrong, it says so — with source location and hints.  
-There is no silent recovery.
-
-**Article II**  
-This browser does not run JavaScript.  
-Not because it can't. Because it won't.  
-Interactivity is handled by Rust compiled to WebAssembly, via a DOM ABI I define.
-
-**Article III**  
-A site that does not run here is a broken site.  
-Not an incompatible browser.
+## What does it come with?
+like any other web browser, it has to start somewhere and unfor
 
 ---
 
@@ -119,7 +100,4 @@ No crate owns that layer.
 
 ## Influences
 
-- **TempleOS** — one person, raw vision, every line owned and understood
-- **García Márquez** — a complete world built from nothing, on its own terms
-- **Ladybird** — a browser built in the open, from scratch
-- **Servo** — proof that Rust can drive a browser engine
+- **TempleOS** — The goat Terry Davis
