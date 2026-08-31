@@ -6,10 +6,16 @@
 
 pub mod parser;
 pub mod properties;
+pub mod rule_set;
+pub mod selector;
+pub mod stylesheet;
 pub mod token;
 pub mod values;
 
 pub use parser::{parse_declaration_list, Declaration};
+pub use rule_set::{RuleRef, RuleSet};
+pub use selector::{parse_selector_list, Selector, Specificity};
+pub use stylesheet::{parse_stylesheet, StyleRule, Stylesheet};
 
 use crate::parse::dom::{Dom, Tag};
 

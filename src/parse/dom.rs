@@ -4,7 +4,7 @@
 //  Every node is just an index into parallel Vecs.
 // ============================================================
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tag {
     // document
     Html, Head, Body, Title, Base, Meta, Link,
