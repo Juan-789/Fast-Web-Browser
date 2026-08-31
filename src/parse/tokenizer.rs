@@ -139,6 +139,10 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
     let mut cursor = 0usize;
 
     for &lt in &lt_pos {
+        // A raw-text element may have consumed angle brackets which the
+        // SIMD pre-scan found inside its contents.
+        if lt < cursor { continue; }
+
         // text node before this tag
         if lt > cursor {
             let text = trim_ws(&src[cursor..lt]);
@@ -190,8 +194,55 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             }
         };
 
+        let is_style_open = matches!(&token.kind, TokenKind::OpenTag { tag: Tag::Style, .. });
         tokens.push(token);
         cursor = gt + 1;
+
+        // HTML treats <style> as a raw-text element: only </style> ends it.
+        // Preserve these bytes exactly; CSS whitespace and '<' characters
+        // must not be interpreted or normalized by the HTML tokenizer.
+        if is_style_open {
+            if let Some(close_start) = find_style_end_tag(src, cursor) {
+                if let Some(rel_close_gt) = src[close_start..].iter().position(|&b| b == b'>') {
+                    let close_end = close_start + rel_close_gt + 1;
+                    if close_start > cursor {
+                        let (line, col) = map.locate(cursor);
+                        tokens.push(Token {
+                            kind: TokenKind::Text { content: src[cursor..close_start].to_vec() },
+                            span: Span {
+                                byte_start: cursor as u32,
+                                byte_end: close_start as u32,
+                                line,
+                                col,
+                            },
+                        });
+                    }
+                    let (line, col) = map.locate(close_start);
+                    tokens.push(Token {
+                        kind: TokenKind::CloseTag { tag: Tag::Style },
+                        span: Span {
+                            byte_start: close_start as u32,
+                            byte_end: close_end as u32,
+                            line,
+                            col,
+                        },
+                    });
+                    cursor = close_end;
+                }
+            } else if cursor < src.len() {
+                let (line, col) = map.locate(cursor);
+                tokens.push(Token {
+                    kind: TokenKind::Text { content: src[cursor..].to_vec() },
+                    span: Span {
+                        byte_start: cursor as u32,
+                        byte_end: src.len() as u32,
+                        line,
+                        col,
+                    },
+                });
+                cursor = src.len();
+            }
+        }
     }
 
     // trailing text
@@ -331,4 +382,66 @@ fn trim_ws(s: &[u8]) -> &[u8] {
 
 fn ascii_lower(s: &[u8]) -> Vec<u8> {
     s.iter().map(|b| b.to_ascii_lowercase()).collect()
+}
+
+fn find_style_end_tag(src: &[u8], start: usize) -> Option<usize> {
+    const PREFIX: &[u8] = b"</style";
+    if start >= src.len() { return None; }
+
+    src[start..]
+        .windows(PREFIX.len())
+        .enumerate()
+        .find(|(offset, window)| {
+            if !window.eq_ignore_ascii_case(PREFIX) { return false; }
+            let boundary = start + offset + PREFIX.len();
+            src.get(boundary)
+                .is_some_and(|byte| *byte == b'>' || byte.is_ascii_whitespace())
+        })
+        .map(|(offset, _)| start + offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_is_tokenized_as_exact_raw_text() {
+        let css = b"\n  p::before { content: '<tag></stylesheet>'; }\n";
+        let mut source = b"<style>".to_vec();
+        source.extend_from_slice(css);
+        source.extend_from_slice(b"</STYLE><p>visible</p>");
+
+        let tokens = tokenize(&source);
+        assert!(matches!(tokens[0].kind, TokenKind::OpenTag { tag: Tag::Style, .. }));
+        match &tokens[1].kind {
+            TokenKind::Text { content } => assert_eq!(content, css),
+            other => panic!("expected raw style text, got {other:?}"),
+        }
+        assert!(matches!(tokens[2].kind, TokenKind::CloseTag { tag: Tag::Style }));
+        assert!(matches!(tokens[3].kind, TokenKind::OpenTag { tag: Tag::P, .. }));
+    }
+
+    #[test]
+    fn style_text_survives_in_the_dom() {
+        let css = b"\n  p { color: red; }\n";
+        let mut source = b"<style>".to_vec();
+        source.extend_from_slice(css);
+        source.extend_from_slice(b"</style>");
+
+        let (dom, diagnostics) = parse(&source);
+        assert!(diagnostics.is_empty());
+        let style = dom.children_of(0).next().expect("style element");
+        let text = dom.children_of(style).next().expect("style text node");
+        assert_eq!(dom.tags[style as usize], Tag::Style);
+        assert_eq!(dom.text_bytes(dom.text_data_of(text).unwrap()), css);
+    }
+
+    #[test]
+    fn unclosed_style_consumes_raw_text_to_eof() {
+        let (dom, diagnostics) = parse(b"<style>p { content: '<not-a-tag>'; }");
+        assert_eq!(diagnostics.len(), 1);
+        let style = dom.children_of(0).next().expect("style element");
+        let text = dom.children_of(style).next().expect("style text node");
+        assert_eq!(dom.text_bytes(dom.text_data_of(text).unwrap()), b"p { content: '<not-a-tag>'; }");
+    }
 }

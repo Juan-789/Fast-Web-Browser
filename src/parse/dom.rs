@@ -134,7 +134,7 @@ impl Tag {
     }
     pub fn swallow_contents(&self) -> bool {
         matches!(self,
-            Tag::Script | Tag::Style | Tag::Noscript |
+            Tag::Script | Tag::Noscript |
             Tag::Template | Tag::Iframe | Tag::Svg | Tag::Canvas
         )
     }
