@@ -1,8 +1,15 @@
 //! CSS engine boundary.
 //!
-//! Parsing, rule indexing, selector matching and cascading will live under
-//! this module. For now it exposes the author stylesheet sources retained by
-//! the HTML parser without copying their bytes.
+//! Parsing, rule indexing, selector matching and cascading live under this
+//! module. Stylesheet discovery borrows retained `<style>` bytes without a
+//! copy; syntax modules turn those bytes into compact typed declarations.
+
+pub mod parser;
+pub mod properties;
+pub mod token;
+pub mod values;
+
+pub use parser::{parse_declaration_list, Declaration};
 
 use crate::parse::dom::{Dom, Tag};
 
