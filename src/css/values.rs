@@ -35,6 +35,11 @@ pub enum Keyword {
     Bold,
     Italic,
     Underline,
+    Auto,
+    Left,
+    Right,
+    Center,
+    InlineBlock,
 }
 
 pub fn parse_hex_color(bytes: &[u8]) -> Option<Color> {
@@ -97,6 +102,11 @@ pub fn parse_keyword(bytes: &[u8]) -> Option<Keyword> {
         (b"bold", Keyword::Bold),
         (b"italic", Keyword::Italic),
         (b"underline", Keyword::Underline),
+        (b"auto", Keyword::Auto),
+        (b"left", Keyword::Left),
+        (b"right", Keyword::Right),
+        (b"center", Keyword::Center),
+        (b"inline-block", Keyword::InlineBlock),
     ]
     .into_iter()
     .find(|(name, _)| bytes.eq_ignore_ascii_case(name))

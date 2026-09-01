@@ -22,8 +22,8 @@ pub fn parse_declaration_list(source: &[u8]) -> Vec<Declaration> {
         if end != tokens.len() && tokens[end].kind != TokenKind::Semicolon {
             continue;
         }
-        if let Some(declaration) = parse_one(source, &tokens[start..end], order) {
-            declarations.push(declaration);
+        if let Some(parsed) = parse_one(source, &tokens[start..end], order) {
+            declarations.extend(parsed);
             order += 1;
         }
         start = end + 1;
@@ -31,7 +31,7 @@ pub fn parse_declaration_list(source: &[u8]) -> Vec<Declaration> {
     declarations
 }
 
-fn parse_one(source: &[u8], raw: &[Token], source_order: u32) -> Option<Declaration> {
+fn parse_one(source: &[u8], raw: &[Token], source_order: u32) -> Option<Vec<Declaration>> {
     let tokens: Vec<Token> = raw
         .iter()
         .copied()
@@ -56,13 +56,49 @@ fn parse_one(source: &[u8], raw: &[Token], source_order: u32) -> Option<Declarat
     if important {
         value_tokens = &value_tokens[..value_tokens.len() - 2];
     }
+    if matches!(property, PropertyId::Margin | PropertyId::Padding) {
+        let values = parse_box_values(source, property, value_tokens)?;
+        let properties = match property {
+            PropertyId::Margin => [
+                PropertyId::MarginTop,
+                PropertyId::MarginRight,
+                PropertyId::MarginBottom,
+                PropertyId::MarginLeft,
+            ],
+            PropertyId::Padding => [
+                PropertyId::PaddingTop,
+                PropertyId::PaddingRight,
+                PropertyId::PaddingBottom,
+                PropertyId::PaddingLeft,
+            ],
+            _ => unreachable!(),
+        };
+        return Some(properties.into_iter().zip(values).map(|(property, value)| Declaration {
+            property, value, important, source_order,
+        }).collect());
+    }
     let value = parse_value(source, property, value_tokens)?;
-    Some(Declaration {
-        property,
-        value,
-        important,
-        source_order,
-    })
+    Some(vec![Declaration { property, value, important, source_order }])
+}
+
+fn parse_box_values(source: &[u8], property: PropertyId, tokens: &[Token]) -> Option<[CssValue; 4]> {
+    let values: Vec<CssValue> = tokens.iter().copied().map(|token| {
+        if property == PropertyId::Margin
+            && token.kind == TokenKind::Ident
+            && token.bytes(source).eq_ignore_ascii_case(b"auto")
+        {
+            Some(CssValue::Keyword(Keyword::Auto))
+        } else {
+            parse_length(source, token).map(CssValue::Length)
+        }
+    }).collect::<Option<_>>()?;
+    match values.as_slice() {
+        [all] => Some([*all; 4]),
+        [vertical, horizontal] => Some([*vertical, *horizontal, *vertical, *horizontal]),
+        [top, horizontal, bottom] => Some([*top, *horizontal, *bottom, *horizontal]),
+        [top, right, bottom, left] => Some([*top, *right, *bottom, *left]),
+        _ => None,
+    }
 }
 
 fn parse_value(source: &[u8], property: PropertyId, tokens: &[Token]) -> Option<CssValue> {

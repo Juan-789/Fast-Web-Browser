@@ -310,4 +310,33 @@ mod tests {
         assert_eq!(styles[paragraph as usize].inherited.color, 0xFF0000FF);
         assert_eq!(styles[paragraph as usize].inherited.font_size, 22.0);
     }
+
+    #[test]
+    fn max_width_auto_margins_padding_and_text_align_build_a_centered_content_column() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(
+            b"<html><head><style>body { max-width: 100px; margin: auto; padding: 10px; text-align: center }</style></head><body><p>centered</p></body></html>",
+            400.0,
+            &text,
+        );
+        let body = page
+            .dom
+            .iter_preorder()
+            .find(|&node| page.dom.tags[node as usize] == crate::parse::dom::Tag::Body)
+            .unwrap();
+        let body_box = page
+            .layout
+            .boxes
+            .iter()
+            .find(|box_| box_.node_id == Some(body) && box_.kind == crate::layout::BoxKind::Block)
+            .unwrap();
+
+        // Root content width is 320px (400px viewport minus its two 40px
+        // gutters). Body has 100px content + 20px padding and centered auto
+        // margins, hence its 140px border-box start.
+        assert_eq!(body_box.x, 140.0);
+        assert_eq!(body_box.width, 120.0);
+        assert!(page.display.runs.iter().find(|run| run.text == "centered").unwrap().x > 150);
+    }
 }

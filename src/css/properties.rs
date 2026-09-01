@@ -12,6 +12,15 @@ pub enum PropertyId {
     MarginRight,
     MarginBottom,
     MarginLeft,
+    Margin,
+    PaddingTop,
+    PaddingRight,
+    PaddingBottom,
+    PaddingLeft,
+    Padding,
+    Width,
+    MaxWidth,
+    TextAlign,
 }
 
 impl PropertyId {
@@ -28,6 +37,8 @@ impl PropertyId {
             Some(Self::FontStyle)
         } else if name.eq_ignore_ascii_case(b"text-decoration-line") {
             Some(Self::TextDecorationLine)
+        } else if name.eq_ignore_ascii_case(b"text-decoration") {
+            Some(Self::TextDecorationLine)
         } else if name.eq_ignore_ascii_case(b"line-height") {
             Some(Self::LineHeight)
         } else if name.eq_ignore_ascii_case(b"display") {
@@ -40,6 +51,24 @@ impl PropertyId {
             Some(Self::MarginBottom)
         } else if name.eq_ignore_ascii_case(b"margin-left") {
             Some(Self::MarginLeft)
+        } else if name.eq_ignore_ascii_case(b"margin") {
+            Some(Self::Margin)
+        } else if name.eq_ignore_ascii_case(b"padding-top") {
+            Some(Self::PaddingTop)
+        } else if name.eq_ignore_ascii_case(b"padding-right") {
+            Some(Self::PaddingRight)
+        } else if name.eq_ignore_ascii_case(b"padding-bottom") {
+            Some(Self::PaddingBottom)
+        } else if name.eq_ignore_ascii_case(b"padding-left") {
+            Some(Self::PaddingLeft)
+        } else if name.eq_ignore_ascii_case(b"padding") {
+            Some(Self::Padding)
+        } else if name.eq_ignore_ascii_case(b"width") {
+            Some(Self::Width)
+        } else if name.eq_ignore_ascii_case(b"max-width") {
+            Some(Self::MaxWidth)
+        } else if name.eq_ignore_ascii_case(b"text-align") {
+            Some(Self::TextAlign)
         } else {
             None
         }
@@ -58,6 +87,14 @@ impl PropertyId {
                 | Self::MarginRight
                 | Self::MarginBottom
                 | Self::MarginLeft
+                | Self::Margin
+                | Self::PaddingTop
+                | Self::PaddingRight
+                | Self::PaddingBottom
+                | Self::PaddingLeft
+                | Self::Padding
+                | Self::Width
+                | Self::MaxWidth
         )
     }
 
@@ -72,11 +109,19 @@ impl PropertyId {
             (self, keyword),
             (
                 Self::Display,
-                Keyword::None | Keyword::Block | Keyword::Inline
+                Keyword::None | Keyword::Block | Keyword::Inline | Keyword::InlineBlock
             ) | (Self::FontWeight, Keyword::Normal | Keyword::Bold)
                 | (Self::FontStyle, Keyword::Normal | Keyword::Italic)
                 | (Self::TextDecorationLine, Keyword::None | Keyword::Underline)
                 | (Self::LineHeight, Keyword::Normal)
+                | (Self::Margin, Keyword::Auto)
+                | (Self::MarginTop, Keyword::Auto)
+                | (Self::MarginRight, Keyword::Auto)
+                | (Self::MarginBottom, Keyword::Auto)
+                | (Self::MarginLeft, Keyword::Auto)
+                | (Self::Width, Keyword::Auto)
+                | (Self::MaxWidth, Keyword::None)
+                | (Self::TextAlign, Keyword::Left | Keyword::Right | Keyword::Center)
         )
     }
 }

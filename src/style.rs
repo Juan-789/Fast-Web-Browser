@@ -16,7 +16,16 @@ pub enum Display {
     #[default]
     Inline,
     Block,
+    InlineBlock,
     None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +36,7 @@ pub struct Inherited {
     pub bold:        bool,
     pub italic:      bool,
     pub underline:   bool,
+    pub text_align:  TextAlign,
 }
 
 impl Inherited {
@@ -38,6 +48,7 @@ impl Inherited {
             bold:        false,
             italic:      false,
             underline:   false,
+            text_align:  TextAlign::Left,
         }
     }
 }
@@ -46,10 +57,18 @@ impl Inherited {
 pub struct Reset {
     pub display:       Display,
     pub background_color: u32, // transparent ARGB
+    pub width: Option<f32>,
+    pub max_width: Option<f32>,
     pub margin_top:    f32,
     pub margin_bottom: f32,
     pub margin_left:   f32,
     pub margin_right:  f32,
+    pub margin_left_auto: bool,
+    pub margin_right_auto: bool,
+    pub padding_top: f32,
+    pub padding_right: f32,
+    pub padding_bottom: f32,
+    pub padding_left: f32,
 }
 
 #[derive(Clone)]
@@ -281,6 +300,7 @@ fn apply_author(
         style.reset.display = match value {
             CssValue::Keyword(Keyword::Block) => Display::Block,
             CssValue::Keyword(Keyword::Inline | Keyword::Initial) => Display::Inline,
+            CssValue::Keyword(Keyword::InlineBlock) => Display::InlineBlock,
             CssValue::Keyword(Keyword::None) => Display::None,
             CssValue::Keyword(Keyword::Inherit) => {
                 parent.map_or(Display::Inline, |p| p.reset.display)
@@ -289,6 +309,35 @@ fn apply_author(
             _ => style.reset.display,
         };
     }
+
+    if let Some(value) = value(winners, PropertyId::TextAlign) {
+        style.inherited.text_align = match value {
+            CssValue::Keyword(Keyword::Left | Keyword::Initial) => TextAlign::Left,
+            CssValue::Keyword(Keyword::Center) => TextAlign::Center,
+            CssValue::Keyword(Keyword::Right) => TextAlign::Right,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.map_or(TextAlign::Left, |p| p.inherited.text_align)
+            }
+            _ => style.inherited.text_align,
+        };
+    }
+
+    apply_size(
+        &mut style.reset.width,
+        PropertyId::Width,
+        parent.and_then(|p| p.reset.width),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_size(
+        &mut style.reset.max_width,
+        PropertyId::MaxWidth,
+        parent.and_then(|p| p.reset.max_width),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
 
     apply_margin(
         &mut style.reset.margin_top,
@@ -318,6 +367,40 @@ fn apply_author(
         &mut style.reset.margin_left,
         PropertyId::MarginLeft,
         parent.map(|p| p.reset.margin_left),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    style.reset.margin_left_auto = matches!(value(winners, PropertyId::MarginLeft), Some(CssValue::Keyword(Keyword::Auto)));
+    style.reset.margin_right_auto = matches!(value(winners, PropertyId::MarginRight), Some(CssValue::Keyword(Keyword::Auto)));
+    apply_padding(
+        &mut style.reset.padding_top,
+        PropertyId::PaddingTop,
+        parent.map(|p| p.reset.padding_top),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_padding(
+        &mut style.reset.padding_right,
+        PropertyId::PaddingRight,
+        parent.map(|p| p.reset.padding_right),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_padding(
+        &mut style.reset.padding_bottom,
+        PropertyId::PaddingBottom,
+        parent.map(|p| p.reset.padding_bottom),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_padding(
+        &mut style.reset.padding_left,
+        PropertyId::PaddingLeft,
+        parent.map(|p| p.reset.padding_left),
         style.inherited.font_size,
         root_font_size,
         winners,
@@ -372,6 +455,45 @@ fn apply_margin(
         }
         CssValue::Keyword(Keyword::Inherit) => parent.unwrap_or(0.0),
         CssValue::Keyword(Keyword::Initial | Keyword::Unset) => 0.0,
+        _ => *target,
+    };
+}
+
+fn apply_padding(
+    target: &mut f32,
+    property: PropertyId,
+    parent: Option<f32>,
+    font_size: f32,
+    root_font_size: f32,
+    winners: &HashMap<PropertyId, crate::css::Declaration>,
+) {
+    let Some(value) = value(winners, property) else { return };
+    *target = match value {
+        CssValue::Length(length) if length.unit != LengthUnit::Percent => {
+            resolve_length(length, font_size, root_font_size).unwrap_or(*target)
+        }
+        CssValue::Keyword(Keyword::Inherit) => parent.unwrap_or(0.0),
+        CssValue::Keyword(Keyword::Initial | Keyword::Unset) => 0.0,
+        _ => *target,
+    };
+}
+
+fn apply_size(
+    target: &mut Option<f32>,
+    property: PropertyId,
+    parent: Option<f32>,
+    font_size: f32,
+    root_font_size: f32,
+    winners: &HashMap<PropertyId, crate::css::Declaration>,
+) {
+    let Some(value) = value(winners, property) else { return };
+    *target = match value {
+        CssValue::Length(length) if length.unit != LengthUnit::Percent => {
+            resolve_length(length, font_size, root_font_size)
+        }
+        CssValue::Keyword(Keyword::Inherit) => parent,
+        CssValue::Keyword(Keyword::Initial | Keyword::Unset)
+            | CssValue::Keyword(Keyword::Auto | Keyword::None) => None,
         _ => *target,
     };
 }

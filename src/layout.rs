@@ -5,7 +5,7 @@
 //  pixels, no TextRuns — paint.rs walks this tree to build those.
 // ============================================================
 use crate::parse::dom::{Dom, Tag, NULL};
-use crate::style::{ComputedStyle, Display, Inherited};
+use crate::style::{ComputedStyle, Display, Inherited, TextAlign};
 use crate::text::Text;
 
 const MARGIN_X:  f32 = 40.0;
@@ -101,6 +101,7 @@ impl LayoutTree {
             let disp = match computed.reset.display {
                 Display::Block  => "block",
                 Display::Inline => "inline",
+                Display::InlineBlock => "inline-block",
                 Display::None   => "none",
             };
 
@@ -143,6 +144,9 @@ struct Cursor {
     left: f32,
     right: f32,
     line_height: f32,
+    base_line_height: f32,
+    text_align: TextAlign,
+    line_start: usize,
 }
 
 struct Builder<'a> {
@@ -154,10 +158,26 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn finish_line(cur: &mut Cursor) {
+    fn finish_line(&mut self, cur: &mut Cursor) {
         if cur.x > cur.left {
+            let used = (cur.x - cur.left - WORD_GAP).max(0.0);
+            let free = (cur.right - cur.left - used).max(0.0);
+            let offset = match cur.text_align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => free / 2.0,
+                TextAlign::Right => free,
+            };
+            if offset != 0.0 {
+                for box_ in &mut self.tree.boxes[cur.line_start..] {
+                    if matches!(box_.kind, BoxKind::Inline | BoxKind::Word) {
+                        box_.x += offset;
+                    }
+                }
+            }
             cur.x = cur.left;
             cur.y += cur.line_height;
+            cur.line_height = cur.base_line_height;
+            cur.line_start = self.tree.boxes.len();
         }
     }
 
@@ -222,33 +242,58 @@ impl<'a> Builder<'a> {
         let computed = &self.styles[node as usize];
         let margin_top    = computed.reset.margin_top;
         let margin_bottom = computed.reset.margin_bottom;
-        let margin_left   = computed.reset.margin_left;
-        let margin_right  = computed.reset.margin_right;
+        let mut margin_left = computed.reset.margin_left;
+        let mut margin_right = computed.reset.margin_right;
+        let padding_top = computed.reset.padding_top;
+        let padding_right = computed.reset.padding_right;
+        let padding_bottom = computed.reset.padding_bottom;
+        let padding_left = computed.reset.padding_left;
 
-        Self::finish_line(cur);
+        self.finish_line(cur);
         cur.y += margin_top;
 
-        let left = cur.left + margin_left;
-        let right = (cur.right - margin_right).max(left);
+        let available = (cur.right - cur.left).max(0.0);
+        let available_content = (available - margin_left - margin_right - padding_left - padding_right).max(0.0);
+        let mut content_width = computed.reset.width.unwrap_or(available_content);
+        if let Some(max_width) = computed.reset.max_width {
+            content_width = content_width.min(max_width);
+        }
+        let remaining = (available - margin_left - margin_right - padding_left - padding_right - content_width).max(0.0);
+        match (computed.reset.margin_left_auto, computed.reset.margin_right_auto) {
+            (true, true) => {
+                margin_left = remaining / 2.0;
+                margin_right = remaining / 2.0;
+            }
+            (true, false) => margin_left = remaining,
+            (false, true) => margin_right = remaining,
+            (false, false) => {}
+        }
+
+        let border_left = cur.left + margin_left;
+        let left = border_left + padding_left;
+        let right = left + content_width;
 
         let b = self.tree.push_box(parent_box, BoxKind::Block, Some(node));
         let top = cur.y;
-        self.tree.boxes[b as usize].x = left;
+        self.tree.boxes[b as usize].x = border_left;
         self.tree.boxes[b as usize].y = top;
 
         let mut inner = Cursor {
             x: left,
-            y: cur.y,
+            y: cur.y + padding_top,
             left,
             right,
             line_height: computed.inherited.line_height,
+            base_line_height: computed.inherited.line_height,
+            text_align: computed.inherited.text_align,
+            line_start: self.tree.boxes.len(),
         };
         self.layout_block_children(node, b, &mut inner);
-        Self::finish_line(&mut inner);
+        self.finish_line(&mut inner);
 
-        self.tree.boxes[b as usize].width  = (right - left).max(0.0);
-        self.tree.boxes[b as usize].height = (inner.y - top).max(0.0);
-        cur.y = inner.y + margin_bottom;
+        self.tree.boxes[b as usize].width  = content_width + padding_left + padding_right;
+        self.tree.boxes[b as usize].height = (inner.y - top).max(0.0) + padding_bottom;
+        cur.y = inner.y + padding_bottom + margin_bottom;
         cur.x = cur.left;
     }
 
@@ -289,7 +334,7 @@ impl<'a> Builder<'a> {
                 let w = self.text.measure_styled(word, font_size, computed.inherited.bold) as f32;
                 cur.line_height = cur.line_height.max(line_height);
                 if cur.x + w + WORD_GAP > cur.right && cur.x > cur.left {
-                    Self::finish_line(cur);
+                    self.finish_line(cur);
                 }
 
                 let word_start = td.text_start + (word.as_ptr() as usize - s.as_ptr() as usize) as u32;
@@ -337,9 +382,12 @@ pub fn build_layout_tree(dom: &Dom, styles: &[ComputedStyle], viewport_w: f32, t
         left: MARGIN_X,
         right: viewport_w - MARGIN_X,
         line_height: Inherited::root_defaults().line_height,
+        base_line_height: Inherited::root_defaults().line_height,
+        text_align: TextAlign::Left,
+        line_start: b.tree.boxes.len(),
     };
     b.layout_block_children(0, root_box, &mut cur); // dom node 0 is the synthetic Root
-    Builder::finish_line(&mut cur);
+    b.finish_line(&mut cur);
 
     let root = &mut b.tree.boxes[root_box as usize];
     root.width  = viewport_w - 2.0 * MARGIN_X;
