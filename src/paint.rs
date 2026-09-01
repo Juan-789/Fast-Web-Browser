@@ -23,6 +23,8 @@ pub struct TextRun {
     pub width:     i32,
     pub font_size: f32,
     pub color:     u32,
+    pub bold:      bool,
+    pub italic:    bool,
     pub underline: bool,
     pub link:      Option<String>,
 }
@@ -53,6 +55,8 @@ pub fn paint(tree: &LayoutTree, dom: &Dom, styles: &[ComputedStyle]) -> DisplayL
             width: bx.width.round() as i32,
             font_size: computed.inherited.font_size,
             color: computed.inherited.color,
+            bold: computed.inherited.bold,
+            italic: computed.inherited.italic,
             underline: computed.inherited.underline,
             link: computed.link.clone(),
         });
@@ -129,7 +133,16 @@ pub fn rasterize(dl: &DisplayList, canvas: &mut Canvas, text: &Text, scroll_y: i
         if y - run.font_size as i32 > canvas.height as i32 { break; } // runs are y-ordered
         if y < viewport_y || y >= canvas.height as i32 { continue; }
 
-        text.draw_str(canvas, &run.text, run.x as usize, y as usize, run.color, run.font_size);
+        text.draw_str_styled(
+            canvas,
+            &run.text,
+            run.x as usize,
+            y as usize,
+            run.color,
+            run.font_size,
+            run.bold,
+            run.italic,
+        );
         if run.underline {
             text.underline(canvas, run.x as usize, y as usize, run.width as usize, run.color);
         }

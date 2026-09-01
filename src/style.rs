@@ -3,10 +3,15 @@
 //  Tag -> ComputedStyle. Inheritance walks the DOM once; the UA
 //  stylesheet decides every tag's visual defaults in one place.
 // ============================================================
+use std::collections::HashMap;
+
+use crate::css::AuthorStyleSet;
+use crate::css::properties::PropertyId;
+use crate::css::values::{CssValue, Keyword, Length, LengthUnit};
 use crate::parse::dom::{Dom, Tag, NULL};
 use crate::theme;
 
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Display {
     #[default]
     Inline,
@@ -147,6 +152,7 @@ fn ua_defaults(tag: &Tag, inherited: Inherited, href: Option<&[u8]>) -> Computed
 }
 
 pub fn resolve_styles(dom: &Dom) -> Vec<ComputedStyle> {
+    let author = AuthorStyleSet::from_dom(dom);
     let mut out: Vec<ComputedStyle> = Vec::with_capacity(dom.len());
     for id in dom.iter_preorder() {
         let parent = dom.parents[id as usize];
@@ -158,6 +164,15 @@ pub fn resolve_styles(dom: &Dom) -> Vec<ComputedStyle> {
         };
         let href = dom.attr(id, b"href");
         let mut style = ua_defaults(&dom.tags[id as usize], inherited, href);
+        let winners = author.winning_declarations(dom, id);
+        let parent_style = (parent != NULL).then(|| &out[parent as usize]);
+        let root_font_size = out
+            .iter()
+            .enumerate()
+            .find(|(index, _)| dom.tags[*index] == Tag::Html)
+            .map(|(_, style)| style.inherited.font_size)
+            .unwrap_or_else(|| Inherited::root_defaults().font_size);
+        apply_author(&mut style, parent_style, root_font_size, &winners);
 
         // link isn't part of Inherited (it'd force a String clone on every
         // node), so propagate it from the nearest ancestor by hand — this is
@@ -169,4 +184,179 @@ pub fn resolve_styles(dom: &Dom) -> Vec<ComputedStyle> {
         out.push(style);
     }
     out
+}
+
+fn apply_author(
+    style: &mut ComputedStyle,
+    parent: Option<&ComputedStyle>,
+    root_font_size: f32,
+    winners: &HashMap<PropertyId, crate::css::Declaration>,
+) {
+    let initial = Inherited::root_defaults();
+    let old_font_size = style.inherited.font_size;
+
+    if let Some(value) = value(winners, PropertyId::FontSize) {
+        style.inherited.font_size = match value {
+            CssValue::Length(length) => resolve_font_size(length, parent, root_font_size),
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.map_or(initial.font_size, |p| p.inherited.font_size)
+            }
+            CssValue::Keyword(Keyword::Initial) => initial.font_size,
+            _ => style.inherited.font_size,
+        };
+    }
+    if style.inherited.font_size != old_font_size
+        && !winners.contains_key(&PropertyId::LineHeight)
+    {
+        style.inherited.line_height = style.inherited.font_size * 1.4;
+    }
+
+    if let Some(value) = value(winners, PropertyId::Color) {
+        style.inherited.color = match value {
+            CssValue::Color(color) => color.0,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.map_or(initial.color, |p| p.inherited.color)
+            }
+            CssValue::Keyword(Keyword::Initial) => initial.color,
+            _ => style.inherited.color,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::FontWeight) {
+        style.inherited.bold = match value {
+            CssValue::Keyword(Keyword::Bold) => true,
+            CssValue::Keyword(Keyword::Normal | Keyword::Initial) => false,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.is_some_and(|p| p.inherited.bold)
+            }
+            _ => style.inherited.bold,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::FontStyle) {
+        style.inherited.italic = match value {
+            CssValue::Keyword(Keyword::Italic) => true,
+            CssValue::Keyword(Keyword::Normal | Keyword::Initial) => false,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.is_some_and(|p| p.inherited.italic)
+            }
+            _ => style.inherited.italic,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::TextDecorationLine) {
+        style.inherited.underline = match value {
+            CssValue::Keyword(Keyword::Underline) => true,
+            CssValue::Keyword(Keyword::None | Keyword::Initial) => false,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => {
+                parent.is_some_and(|p| p.inherited.underline)
+            }
+            _ => style.inherited.underline,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::LineHeight) {
+        style.inherited.line_height = match value {
+            CssValue::Number(multiplier) => style.inherited.font_size * multiplier,
+            CssValue::Length(length) => resolve_length(length, style.inherited.font_size, root_font_size)
+                .unwrap_or(style.inherited.line_height),
+            CssValue::Keyword(Keyword::Normal | Keyword::Initial) => style.inherited.font_size * 1.4,
+            CssValue::Keyword(Keyword::Inherit | Keyword::Unset) => parent
+                .map_or(initial.line_height, |p| p.inherited.line_height),
+            _ => style.inherited.line_height,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::Display) {
+        style.reset.display = match value {
+            CssValue::Keyword(Keyword::Block) => Display::Block,
+            CssValue::Keyword(Keyword::Inline | Keyword::Initial) => Display::Inline,
+            CssValue::Keyword(Keyword::None) => Display::None,
+            CssValue::Keyword(Keyword::Inherit) => {
+                parent.map_or(Display::Inline, |p| p.reset.display)
+            }
+            CssValue::Keyword(Keyword::Unset) => Display::Inline,
+            _ => style.reset.display,
+        };
+    }
+
+    apply_margin(
+        &mut style.reset.margin_top,
+        PropertyId::MarginTop,
+        parent.map(|p| p.reset.margin_top),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_margin(
+        &mut style.reset.margin_right,
+        PropertyId::MarginRight,
+        parent.map(|p| p.reset.margin_right),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_margin(
+        &mut style.reset.margin_bottom,
+        PropertyId::MarginBottom,
+        parent.map(|p| p.reset.margin_bottom),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+    apply_margin(
+        &mut style.reset.margin_left,
+        PropertyId::MarginLeft,
+        parent.map(|p| p.reset.margin_left),
+        style.inherited.font_size,
+        root_font_size,
+        winners,
+    );
+}
+
+fn value(
+    winners: &HashMap<PropertyId, crate::css::Declaration>,
+    property: PropertyId,
+) -> Option<CssValue> {
+    winners.get(&property).map(|declaration| declaration.value)
+}
+
+fn resolve_font_size(length: Length, parent: Option<&ComputedStyle>, root: f32) -> f32 {
+    let parent_size = parent.map_or(Inherited::root_defaults().font_size, |p| {
+        p.inherited.font_size
+    });
+    match length.unit {
+        LengthUnit::Px => length.value,
+        LengthUnit::Em => length.value * parent_size,
+        LengthUnit::Rem => length.value * root,
+        LengthUnit::Percent => length.value * parent_size / 100.0,
+    }
+}
+
+fn resolve_length(length: Length, font_size: f32, root: f32) -> Option<f32> {
+    Some(match length.unit {
+        LengthUnit::Px => length.value,
+        LengthUnit::Em => length.value * font_size,
+        LengthUnit::Rem => length.value * root,
+        LengthUnit::Percent => length.value * font_size / 100.0,
+    })
+}
+
+fn apply_margin(
+    target: &mut f32,
+    property: PropertyId,
+    parent: Option<f32>,
+    font_size: f32,
+    root_font_size: f32,
+    winners: &HashMap<PropertyId, crate::css::Declaration>,
+) {
+    let Some(value) = value(winners, property) else { return };
+    *target = match value {
+        CssValue::Length(length) => {
+            // Percentage margins need the containing-block width and are
+            // therefore deferred until the box-model milestone.
+            if length.unit == LengthUnit::Percent {
+                return;
+            }
+            resolve_length(length, font_size, root_font_size).unwrap_or(*target)
+        }
+        CssValue::Keyword(Keyword::Inherit) => parent.unwrap_or(0.0),
+        CssValue::Keyword(Keyword::Initial | Keyword::Unset) => 0.0,
+        _ => *target,
+    };
 }

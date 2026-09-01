@@ -263,7 +263,7 @@ impl<'a> Builder<'a> {
             let line_height = computed.inherited.line_height;
 
             for word in s.split_whitespace() {
-                let w = self.text.measure(word, font_size) as f32;
+                let w = self.text.measure_styled(word, font_size, computed.inherited.bold) as f32;
                 if cur.x + w + WORD_GAP > self.viewport_w - MARGIN_X && cur.x > MARGIN_X {
                     cur.x = MARGIN_X;
                     cur.y += line_height;

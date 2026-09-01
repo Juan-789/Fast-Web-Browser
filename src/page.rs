@@ -110,4 +110,49 @@ mod tests {
         assert_eq!(page.layout_calls, 2, "resize must run exactly one more layout pass");
         assert_eq!(page.dom.len(), node_count_before, "resize must not reparse the Dom");
     }
+
+    #[test]
+    fn embedded_author_css_reaches_computed_styles_layout_and_paint() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(
+            br#"<style>
+                p { color: red; font-size: 24px; font-weight: bold; font-style: italic;
+                    text-decoration-line: underline; line-height: 2; margin-top: 10px; margin-bottom: 12px }
+                .hidden { display: none }
+                #second { color: blue !important }
+            </style>
+            <p>styled words</p><p id="second">second</p><p class="hidden">gone</p>"#,
+            800.0,
+            &text,
+        );
+
+        let paragraphs: Vec<u32> = page
+            .dom
+            .iter_preorder()
+            .filter(|&node| page.dom.tags[node as usize] == crate::parse::dom::Tag::P)
+            .collect();
+        assert_eq!(paragraphs.len(), 3);
+
+        let styled = &page.styles[paragraphs[0] as usize];
+        assert_eq!(styled.inherited.color, 0xFFFF0000);
+        assert_eq!(styled.inherited.font_size, 24.0);
+        assert_eq!(styled.inherited.line_height, 48.0);
+        assert!(styled.inherited.bold && styled.inherited.italic && styled.inherited.underline);
+        assert_eq!(styled.reset.margin_top, 10.0);
+        assert_eq!(styled.reset.margin_bottom, 12.0);
+        assert_eq!(page.styles[paragraphs[2] as usize].reset.display, crate::style::Display::None);
+
+        let styled_runs: Vec<_> = page.display.runs.iter().filter(|run| run.text == "styled" || run.text == "words").collect();
+        assert_eq!(styled_runs.len(), 2);
+        assert!(styled_runs.iter().all(|run| {
+            run.color == 0xFFFF0000
+                && run.font_size == 24.0
+                && run.bold
+                && run.italic
+                && run.underline
+        }));
+        assert!(page.display.runs.iter().any(|run| run.text == "second" && run.color == 0xFF0000FF));
+        assert!(!page.display.runs.iter().any(|run| run.text == "gone"));
+    }
 }

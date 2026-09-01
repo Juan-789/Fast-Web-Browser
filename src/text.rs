@@ -21,9 +21,13 @@ impl Text {
     }
 
     pub fn measure(&self, s: &str, size: f32) -> usize {
+        self.measure_styled(s, size, false)
+    }
+
+    pub fn measure_styled(&self, s: &str, size: f32, bold: bool) -> usize {
         s.chars().map(|c| {
             let m: fontdue::Metrics = self.font.metrics(c, size);
-            m.advance_width as usize
+            m.advance_width as usize + bold as usize
         }).sum()
     }
 
@@ -45,9 +49,31 @@ impl Text {
 
     pub fn draw_str(&self, canvas: &mut Canvas, s: &str, x: usize, y: usize,
                      color: u32, size: f32) -> usize {
+        self.draw_str_styled(canvas, s, x, y, color, size, false, false)
+    }
+
+    // The embedded font has one face, so author font-weight/font-style use
+    // small synthetic transforms until font-family selection exists.
+    pub fn draw_str_styled(&self, canvas: &mut Canvas, s: &str, x: usize, y: usize,
+                           color: u32, size: f32, bold: bool, italic: bool) -> usize {
         let mut cx = x;
         for c in s.chars() {
-            cx += self.draw_char(canvas, c, cx, y, color, size);
+            let (metrics, bitmap) = self.font.rasterize(c, size);
+            for row in 0..metrics.height {
+                let shear = if italic { (metrics.height - row) / 5 } else { 0 };
+                for col in 0..metrics.width {
+                    let alpha = bitmap[row * metrics.width + col] as u32;
+                    if alpha == 0 { continue; }
+                    let px = cx as i32 + col as i32 + metrics.xmin + shear as i32;
+                    let py = y as i32 - metrics.height as i32 + row as i32 - metrics.ymin;
+                    if px < 0 || py < 0 { continue; }
+                    canvas.blend_px(px as usize, py as usize, color, alpha);
+                    if bold {
+                        canvas.blend_px(px as usize + 1, py as usize, color, alpha);
+                    }
+                }
+            }
+            cx += metrics.advance_width as usize + bold as usize;
         }
         cx - x
     }
