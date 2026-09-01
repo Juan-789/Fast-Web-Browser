@@ -23,9 +23,39 @@ pub fn resolve_relative_url(current: &str, href: &str) -> String { // in the fut
         let scheme = if current.starts_with("https") { "https" } else { "http" };
         format!("{}://{}{}", scheme, host, href)
     } else {
-        // relative/fragment links: not yet supported
-        href.to_string()
+        let without_fragment = current.split('#').next().unwrap_or(current);
+        let Some(scheme_end) = without_fragment.find("://") else {
+            return href.to_string();
+        };
+        let after_scheme = scheme_end + 3;
+        let path_start = without_fragment[after_scheme..]
+            .find('/')
+            .map(|offset| after_scheme + offset)
+            .unwrap_or(without_fragment.len());
+        let origin = &without_fragment[..path_start];
+        let directory = if path_start == without_fragment.len() {
+            origin
+        } else {
+            let directory_end = without_fragment.rfind('/').unwrap_or(path_start);
+            &without_fragment[..directory_end]
+        };
+        normalize_url_path(&format!("{directory}/{href}"), origin)
     }
+}
+
+fn normalize_url_path(url: &str, origin: &str) -> String {
+    let suffix_start = url.find(['?', '#']).unwrap_or(url.len());
+    let (path, suffix) = url.split_at(suffix_start);
+    let path_after_origin = path.strip_prefix(origin).unwrap_or(path);
+    let mut segments = Vec::new();
+    for segment in path_after_origin.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => { segments.pop(); }
+            other => segments.push(other),
+        }
+    }
+    format!("{origin}/{}{}", segments.join("/"), suffix)
 }
 
 pub fn url_fixup(url: &str) -> String {
@@ -58,4 +88,29 @@ pub fn url_fixup(url: &str) -> String {
     }
 
     String::from("broken url")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_root_and_path_relative_stylesheets() {
+        assert_eq!(
+            resolve_relative_url("https://example.com/posts/page.html", "/css/site.css"),
+            "https://example.com/css/site.css",
+        );
+        assert_eq!(
+            resolve_relative_url("https://example.com/posts/page.html", "css/site.css"),
+            "https://example.com/posts/css/site.css",
+        );
+        assert_eq!(
+            resolve_relative_url("https://example.com/posts/page.html", "../css/site.css"),
+            "https://example.com/css/site.css",
+        );
+        assert_eq!(
+            resolve_relative_url("https://example.com", "css/site.css"),
+            "https://example.com/css/site.css",
+        );
+    }
 }

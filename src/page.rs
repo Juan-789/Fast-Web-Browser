@@ -10,9 +10,10 @@
 // ============================================================
 use crate::layout::{self, LayoutTree};
 use crate::paint::{self, DisplayList};
-use crate::parse::{self, dom::Dom, Diagnostic};
+use crate::parse::{self, dom::{Dom, Tag}, Diagnostic};
 use crate::style::{self, ComputedStyle};
 use crate::text::Text;
+use crate::css::AuthorStyleSet;
 
 pub struct Page {
     pub dom:      Dom,
@@ -48,10 +49,30 @@ impl Page {
 
     // Phases 1-4: parse -> style -> layout -> paint.
     pub fn navigate(&mut self, bytes: &[u8], viewport_w: f32, text: &Text) {
+        self.navigate_with_author(bytes, viewport_w, text, |dom| AuthorStyleSet::from_dom(dom));
+    }
+
+    // URL-aware navigation additionally fetches author stylesheets linked by
+    // the document. Fetch failures intentionally leave that sheet absent and
+    // do not prevent the HTML document itself from rendering.
+    pub fn navigate_with_url(&mut self, bytes: &[u8], document_url: &str, viewport_w: f32, text: &Text) {
+        self.navigate_with_author(bytes, viewport_w, text, |dom| {
+            author_styles_for_document(dom, document_url, |url| crate::nav::fetch(url).ok())
+        });
+    }
+
+    fn navigate_with_author(
+        &mut self,
+        bytes: &[u8],
+        viewport_w: f32,
+        text: &Text,
+        make_author: impl FnOnce(&Dom) -> AuthorStyleSet,
+    ) {
         let (dom, diags) = parse::parse(bytes);
+        let author = make_author(&dom);
         self.dom = dom;
         self.diags = diags;
-        self.styles = style::resolve_styles(&self.dom);
+        self.styles = style::resolve_styles_with_author(&self.dom, &author);
         self.relayout(viewport_w, text);
         self.scroll_y = 0;
     }
@@ -79,6 +100,47 @@ impl Page {
     pub fn dump(&self) -> String {
         self.layout.dump(&self.dom, &self.styles)
     }
+}
+
+fn author_styles_for_document(
+    dom: &Dom,
+    document_url: &str,
+    mut fetch: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> AuthorStyleSet {
+    let mut sources: Vec<Vec<u8>> = Vec::new();
+    for node in dom.iter_preorder() {
+        match dom.tags[node as usize] {
+            Tag::Style => {
+                if let Some(bytes) = dom.children_of(node).find_map(|child| {
+                    (dom.tags[child as usize] == Tag::Text)
+                        .then(|| dom.text_data_of(child).map(|text| dom.text_bytes(text)))
+                        .flatten()
+                }) {
+                    sources.push(bytes.to_vec());
+                } else {
+                    sources.push(Vec::new());
+                }
+            }
+            Tag::Link if is_stylesheet_link(dom, node) => {
+                let Some(href) = dom.attr(node, b"href") else { continue; };
+                let Ok(href) = std::str::from_utf8(href) else { continue; };
+                let url = crate::nav::resolve_relative_url(document_url, href);
+                if let Some(bytes) = fetch(&url) {
+                    sources.push(bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+    AuthorStyleSet::from_sources(sources.iter().map(Vec::as_slice))
+}
+
+fn is_stylesheet_link(dom: &Dom, node: u32) -> bool {
+    dom.attr(node, b"rel")
+        .is_some_and(|rel| {
+            rel.split(u8::is_ascii_whitespace)
+                .any(|token| token.eq_ignore_ascii_case(b"stylesheet"))
+        })
 }
 
 #[cfg(test)]
@@ -225,5 +287,27 @@ mod tests {
         page.navigate(b"<p><a href='/next'>link</a></p>", 400.0, &text);
         assert_eq!(page.display.viewport_background, crate::theme::PAGE_BG_COLOR);
         assert_eq!(page.display.runs[0].color, crate::theme::PAGE_LINK_COLOR);
+    }
+
+    #[test]
+    fn linked_stylesheets_are_fetched_resolved_and_cascaded_in_document_order() {
+        let (dom, diagnostics) = parse::parse(
+            b"<link rel='stylesheet preload' href='/css/base.css'><style>p { color: blue }</style><p>styled</p>",
+        );
+        assert!(diagnostics.is_empty());
+        let mut requested = Vec::new();
+        let author = author_styles_for_document(&dom, "https://example.com/posts/one", |url| {
+            requested.push(url.to_owned());
+            Some(b"p { color: red; font-size: 22px }".to_vec())
+        });
+        let styles = style::resolve_styles_with_author(&dom, &author);
+        let paragraph = dom
+            .iter_preorder()
+            .find(|&node| dom.tags[node as usize] == crate::parse::dom::Tag::P)
+            .unwrap();
+
+        assert_eq!(requested, vec!["https://example.com/css/base.css"]);
+        assert_eq!(styles[paragraph as usize].inherited.color, 0xFF0000FF);
+        assert_eq!(styles[paragraph as usize].inherited.font_size, 22.0);
     }
 }

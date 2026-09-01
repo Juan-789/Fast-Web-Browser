@@ -47,9 +47,14 @@ impl Priority {
 
 impl AuthorStyleSet {
     pub fn from_dom(dom: &Dom) -> Self {
-        let sheets = embedded_stylesheets(dom)
+        Self::from_sources(embedded_stylesheets(dom).map(|source| source.bytes))
+    }
+
+    pub fn from_sources<'a>(sources: impl IntoIterator<Item = &'a [u8]>) -> Self {
+        let sheets = sources
+            .into_iter()
             .map(|source| {
-                let stylesheet = parse_stylesheet(source.bytes);
+                let stylesheet = parse_stylesheet(source);
                 let rules = RuleSet::compile(&stylesheet);
                 CompiledStylesheet { stylesheet, rules }
             })

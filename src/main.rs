@@ -37,7 +37,7 @@ fn main() {
     let init_width = 1024.0;
     let mut page = Page::new();
     let bytes = nav::fetch(&start_url).expect("initial navigation failed");
-    page.navigate(&bytes, init_width, &text);
+    page.navigate_with_url(&bytes, &start_url, init_width, &text);
 
     println!("Parsed {} nodes", page.dom.len());
     if !page.diags.is_empty() {

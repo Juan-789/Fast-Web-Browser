@@ -154,6 +154,10 @@ fn ua_defaults(tag: &Tag, inherited: Inherited, href: Option<&[u8]>) -> Computed
 
 pub fn resolve_styles(dom: &Dom) -> Vec<ComputedStyle> {
     let author = AuthorStyleSet::from_dom(dom);
+    resolve_styles_with_author(dom, &author)
+}
+
+pub fn resolve_styles_with_author(dom: &Dom, author: &AuthorStyleSet) -> Vec<ComputedStyle> {
     let mut out: Vec<ComputedStyle> = Vec::with_capacity(dom.len());
     for id in dom.iter_preorder() {
         let parent = dom.parents[id as usize];

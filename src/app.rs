@@ -37,7 +37,7 @@ impl App {
     // fetch -> Page::navigate (parse -> style -> layout -> paint) the new url
     pub fn navigate_to(&mut self, url: String, viewport_w: f32, text: &Text) {
         if let Ok(bytes) = crate::nav::fetch(&url) {
-            self.page.navigate(&bytes, viewport_w, text);
+            self.page.navigate_with_url(&bytes, &url, viewport_w, text);
             self.url = url;
             self.last_width = viewport_w as usize;
         }
