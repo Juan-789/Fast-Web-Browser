@@ -34,7 +34,7 @@ impl Inherited {
         Self {
             font_size:   16.0,
             line_height: 16.0 * 1.4,
-            color:       theme::TEXT_COLOR,
+            color:       theme::PAGE_TEXT_COLOR,
             bold:        false,
             italic:      false,
             underline:   false,
@@ -45,6 +45,7 @@ impl Inherited {
 #[derive(Clone, Copy, Default)]
 pub struct Reset {
     pub display:       Display,
+    pub background_color: u32, // transparent ARGB
     pub margin_top:    f32,
     pub margin_bottom: f32,
     pub margin_left:   f32,
@@ -129,7 +130,7 @@ fn ua_defaults(tag: &Tag, inherited: Inherited, href: Option<&[u8]>) -> Computed
             link: None,
         },
         Tag::A => ComputedStyle {
-            inherited: Inherited { color: theme::LINK_COLOR, underline: true, ..inherited },
+            inherited: Inherited { color: theme::PAGE_LINK_COLOR, underline: true, ..inherited },
             reset: Reset { display: Display::Inline, ..Default::default() },
             link: href.map(|h| String::from_utf8_lossy(h).into_owned()),
         },
@@ -219,6 +220,16 @@ fn apply_author(
             }
             CssValue::Keyword(Keyword::Initial) => initial.color,
             _ => style.inherited.color,
+        };
+    }
+    if let Some(value) = value(winners, PropertyId::BackgroundColor) {
+        style.reset.background_color = match value {
+            CssValue::Color(color) => color.0,
+            CssValue::Keyword(Keyword::Inherit) => {
+                parent.map_or(0, |p| p.reset.background_color)
+            }
+            CssValue::Keyword(Keyword::Initial | Keyword::Unset) => 0,
+            _ => style.reset.background_color,
         };
     }
     if let Some(value) = value(winners, PropertyId::FontWeight) {

@@ -31,7 +31,7 @@ use paint::Canvas;
 use text::Text;
 
 fn main() {
-    let start_url = "https://seirdy.one/".to_owned();
+    let start_url = "https://samconsidine.com/".to_owned();
     let text = Text::new();
 
     let init_width = 1024.0;

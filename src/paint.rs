@@ -30,17 +30,43 @@ pub struct TextRun {
 }
 
 pub struct DisplayList {
+    pub viewport_background: u32,
+    pub backgrounds: Vec<BackgroundRect>,
     pub runs: Vec<TextRun>,
+}
+
+pub struct BackgroundRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub color: u32,
 }
 
 // Walk the box tree and emit one TextRun per Word box. All geometry was
 // already decided in phase 3 — this only reads it and resolves per-word
 // style (color/underline/link) from the box's owning DOM node.
 pub fn paint(tree: &LayoutTree, dom: &Dom, styles: &[ComputedStyle]) -> DisplayList {
+    let viewport_background = canvas_background(dom, styles).unwrap_or(theme::PAGE_BG_COLOR);
+    let mut backgrounds = Vec::new();
     let mut runs = Vec::new();
 
     for id in tree.iter_preorder() {
         let bx = &tree.boxes[id as usize];
+        if matches!(bx.kind, BoxKind::Block | BoxKind::Inline) {
+            if let Some(node) = bx.node_id {
+                let color = styles[node as usize].reset.background_color;
+                if color >> 24 != 0 && bx.width > 0.0 && bx.height > 0.0 {
+                    backgrounds.push(BackgroundRect {
+                        x: bx.x.round() as i32,
+                        y: bx.y.round() as i32,
+                        width: bx.width.round() as i32,
+                        height: bx.height.round() as i32,
+                        color,
+                    });
+                }
+            }
+        }
         if bx.kind != BoxKind::Word { continue; }
 
         let node = bx.node_id.expect("Word box must reference its owning text node");
@@ -62,7 +88,21 @@ pub fn paint(tree: &LayoutTree, dom: &Dom, styles: &[ComputedStyle]) -> DisplayL
         });
     }
 
-    DisplayList { runs }
+    DisplayList { viewport_background, backgrounds, runs }
+}
+
+// CSS paints the document canvas from the root background; when it is
+// transparent, the body's background is propagated to that canvas. This is
+// deliberately separate from block backgrounds, which only cover content.
+fn canvas_background(dom: &Dom, styles: &[ComputedStyle]) -> Option<u32> {
+    let background_for = |tag| {
+        dom.iter_preorder()
+            .find(|&node| dom.tags[node as usize] == tag)
+            .map(|node| styles[node as usize].reset.background_color)
+            .filter(|color| color >> 24 != 0)
+    };
+    background_for(crate::parse::dom::Tag::Html)
+        .or_else(|| background_for(crate::parse::dom::Tag::Body))
 }
 
 pub struct Canvas<'a> {
@@ -124,8 +164,25 @@ fn blend(dst: u32, src_color: u32, alpha: u32) -> u32 {
 // starts below the chrome. Runs every frame — scrolling never touches
 // layout or paint, only this and the scroll_y it's given.
 pub fn rasterize(dl: &DisplayList, canvas: &mut Canvas, text: &Text, scroll_y: i32, viewport_y: usize) {
-    canvas.buf[canvas.width * viewport_y..].fill(theme::BG_COLOR);
+    canvas.buf[canvas.width * viewport_y..].fill(dl.viewport_background);
     let viewport_y = viewport_y as i32;
+
+    for background in &dl.backgrounds {
+        let y = viewport_y + background.y - scroll_y;
+        let bottom = y + background.height;
+        if bottom <= viewport_y || y >= canvas.height as i32 { continue; }
+
+        let visible_top = y.max(viewport_y);
+        let visible_bottom = bottom.min(canvas.height as i32);
+        if background.x < 0 || background.width <= 0 || visible_bottom <= visible_top { continue; }
+        canvas.fill_rect(
+            background.x as usize,
+            visible_top as usize,
+            background.width as usize,
+            (visible_bottom - visible_top) as usize,
+            background.color,
+        );
+    }
 
     for run in &dl.runs {
         let y = viewport_y + run.y - scroll_y;

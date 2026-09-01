@@ -35,7 +35,11 @@ impl Page {
             diags:    Vec::new(),
             styles:   Vec::new(),
             layout:   LayoutTree { boxes: Vec::new() },
-            display:  DisplayList { runs: Vec::new() },
+            display:  DisplayList {
+                viewport_background: crate::theme::PAGE_BG_COLOR,
+                backgrounds: Vec::new(),
+                runs: Vec::new(),
+            },
             scroll_y: 0,
             #[cfg(debug_assertions)]
             layout_calls: 0,
@@ -154,5 +158,72 @@ mod tests {
         }));
         assert!(page.display.runs.iter().any(|run| run.text == "second" && run.color == 0xFF0000FF));
         assert!(!page.display.runs.iter().any(|run| run.text == "gone"));
+    }
+
+    #[test]
+    fn author_background_and_horizontal_margins_change_geometry_and_pixels() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(
+            br#"<style>
+                .card { background-color: #123456; margin-top: 0; margin-bottom: 0; }
+                .card { margin-left: 30px; margin-right: 50px; }
+            </style><p class="card">card</p>"#,
+            800.0,
+            &text,
+        );
+
+        let paragraph = page
+            .dom
+            .iter_preorder()
+            .find(|&node| page.dom.tags[node as usize] == crate::parse::dom::Tag::P)
+            .unwrap();
+        let block = page
+            .layout
+            .boxes
+            .iter()
+            .find(|box_| box_.node_id == Some(paragraph) && box_.kind == crate::layout::BoxKind::Block)
+            .unwrap();
+        assert_eq!(block.x, 70.0);
+        assert_eq!(block.width, 640.0);
+        assert!(block.height >= page.styles[paragraph as usize].inherited.line_height);
+
+        let background = page.display.backgrounds.iter().find(|rect| rect.color == 0xFF123456).unwrap();
+        assert_eq!(background.x, 70);
+        assert_eq!(background.width, 640);
+        assert!(background.height > 0);
+        let run = page.display.runs.iter().find(|run| run.text == "card").unwrap();
+        assert!(run.y >= background.y && run.y <= background.y + background.height);
+
+        let mut pixels = vec![0; 800 * 120];
+        let mut canvas = crate::paint::Canvas { buf: &mut pixels, width: 800, height: 120 };
+        crate::paint::rasterize(&page.display, &mut canvas, &text, 0, 0);
+        assert_eq!(pixels[(background.y as usize + 1) * 800 + 700], 0xFF123456);
+    }
+
+    #[test]
+    fn body_background_propagates_to_the_whole_viewport() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(
+            b"<html><head><style>body { background-color: #254b70 }</style></head><body><p>short</p></body></html>",
+            400.0,
+            &text,
+        );
+        assert_eq!(page.display.viewport_background, 0xFF254B70);
+
+        let mut pixels = vec![0; 400 * 300];
+        let mut canvas = crate::paint::Canvas { buf: &mut pixels, width: 400, height: 300 };
+        crate::paint::rasterize(&page.display, &mut canvas, &text, 0, 0);
+        assert_eq!(pixels[250 * 400 + 200], 0xFF254B70, "pixel is below all document content");
+    }
+
+    #[test]
+    fn unstyled_documents_use_chrome_like_canvas_and_text_colors() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(b"<p><a href='/next'>link</a></p>", 400.0, &text);
+        assert_eq!(page.display.viewport_background, crate::theme::PAGE_BG_COLOR);
+        assert_eq!(page.display.runs[0].color, crate::theme::PAGE_LINK_COLOR);
     }
 }

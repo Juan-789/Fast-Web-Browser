@@ -5,7 +5,7 @@
 //  pixels, no TextRuns — paint.rs walks this tree to build those.
 // ============================================================
 use crate::parse::dom::{Dom, Tag, NULL};
-use crate::style::{ComputedStyle, Display};
+use crate::style::{ComputedStyle, Display, Inherited};
 use crate::text::Text;
 
 const MARGIN_X:  f32 = 40.0;
@@ -137,7 +137,13 @@ fn json_escape(s: &str) -> String {
 
 // Threaded through the whole recursive build — one flow, like the old flat
 // preorder loop had, just now driven by recursion instead of a single loop.
-struct Cursor { x: f32, y: f32 }
+struct Cursor {
+    x: f32,
+    y: f32,
+    left: f32,
+    right: f32,
+    line_height: f32,
+}
 
 struct Builder<'a> {
     dom:        &'a Dom,
@@ -148,6 +154,13 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
+    fn finish_line(cur: &mut Cursor) {
+        if cur.x > cur.left {
+            cur.x = cur.left;
+            cur.y += cur.line_height;
+        }
+    }
+
     // Lays out `container_node`'s children under `container_box`, applying
     // the anonymous-box rule: a run of consecutive inline-level children
     // gets wrapped in a BoxKind::Anonymous only when the container also has
@@ -192,12 +205,12 @@ impl<'a> Builder<'a> {
     fn flush_anon_run(&mut self, run: &[u32], container_box: u32, cur: &mut Cursor) {
         let anon = self.tree.push_box(container_box, BoxKind::Anonymous, None);
         let top = cur.y;
-        self.tree.boxes[anon as usize].x = MARGIN_X;
+        self.tree.boxes[anon as usize].x = cur.left;
         self.tree.boxes[anon as usize].y = top;
 
         self.layout_inline_run(run, anon, cur);
 
-        self.tree.boxes[anon as usize].width  = self.viewport_w - 2.0 * MARGIN_X;
+        self.tree.boxes[anon as usize].width  = (cur.right - cur.left).max(0.0);
         self.tree.boxes[anon as usize].height = (cur.y - top).max(0.0);
     }
 
@@ -207,26 +220,36 @@ impl<'a> Builder<'a> {
     // just scoped to a single node instead of every preorder step.
     fn layout_block_node(&mut self, node: u32, parent_box: u32, cur: &mut Cursor) {
         let computed = &self.styles[node as usize];
-        let line_height   = computed.inherited.line_height;
         let margin_top    = computed.reset.margin_top;
         let margin_bottom = computed.reset.margin_bottom;
+        let margin_left   = computed.reset.margin_left;
+        let margin_right  = computed.reset.margin_right;
 
-        if cur.x > MARGIN_X {
-            cur.x = MARGIN_X;
-            cur.y += line_height;
-        }
+        Self::finish_line(cur);
         cur.y += margin_top;
+
+        let left = cur.left + margin_left;
+        let right = (cur.right - margin_right).max(left);
 
         let b = self.tree.push_box(parent_box, BoxKind::Block, Some(node));
         let top = cur.y;
-        self.tree.boxes[b as usize].x = MARGIN_X;
+        self.tree.boxes[b as usize].x = left;
         self.tree.boxes[b as usize].y = top;
 
-        self.layout_block_children(node, b, cur);
+        let mut inner = Cursor {
+            x: left,
+            y: cur.y,
+            left,
+            right,
+            line_height: computed.inherited.line_height,
+        };
+        self.layout_block_children(node, b, &mut inner);
+        Self::finish_line(&mut inner);
 
-        self.tree.boxes[b as usize].width  = self.viewport_w - 2.0 * MARGIN_X;
-        self.tree.boxes[b as usize].height = (cur.y - top).max(0.0);
-        cur.y += margin_bottom;
+        self.tree.boxes[b as usize].width  = (right - left).max(0.0);
+        self.tree.boxes[b as usize].height = (inner.y - top).max(0.0);
+        cur.y = inner.y + margin_bottom;
+        cur.x = cur.left;
     }
 
     fn layout_inline_run(&mut self, nodes: &[u32], parent_box: u32, cur: &mut Cursor) {
@@ -264,16 +287,20 @@ impl<'a> Builder<'a> {
 
             for word in s.split_whitespace() {
                 let w = self.text.measure_styled(word, font_size, computed.inherited.bold) as f32;
-                if cur.x + w + WORD_GAP > self.viewport_w - MARGIN_X && cur.x > MARGIN_X {
-                    cur.x = MARGIN_X;
-                    cur.y += line_height;
+                cur.line_height = cur.line_height.max(line_height);
+                if cur.x + w + WORD_GAP > cur.right && cur.x > cur.left {
+                    Self::finish_line(cur);
                 }
 
                 let word_start = td.text_start + (word.as_ptr() as usize - s.as_ptr() as usize) as u32;
                 let wb = self.tree.push_box(inline_box, BoxKind::Word, Some(node));
                 let wbx = &mut self.tree.boxes[wb as usize];
                 wbx.x = cur.x;
-                wbx.y = cur.y;
+                // Cursor y is the line box's top edge. Text rasterization
+                // takes a baseline, so store a baseline inside that line
+                // rather than on its top edge; block backgrounds can then
+                // correctly sit behind their glyphs.
+                wbx.y = cur.y + font_size;
                 wbx.width  = w;
                 wbx.height = font_size;
                 wbx.text_start = word_start;
@@ -304,8 +331,15 @@ pub fn build_layout_tree(dom: &Dom, styles: &[ComputedStyle], viewport_w: f32, t
     b.tree.boxes[root_box as usize].x = MARGIN_X;
     b.tree.boxes[root_box as usize].y = TOP_MARGIN;
 
-    let mut cur = Cursor { x: MARGIN_X, y: TOP_MARGIN };
+    let mut cur = Cursor {
+        x: MARGIN_X,
+        y: TOP_MARGIN,
+        left: MARGIN_X,
+        right: viewport_w - MARGIN_X,
+        line_height: Inherited::root_defaults().line_height,
+    };
     b.layout_block_children(0, root_box, &mut cur); // dom node 0 is the synthetic Root
+    Builder::finish_line(&mut cur);
 
     let root = &mut b.tree.boxes[root_box as usize];
     root.width  = viewport_w - 2.0 * MARGIN_X;
