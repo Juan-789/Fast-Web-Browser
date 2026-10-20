@@ -186,8 +186,17 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             let (name_bytes, rest) = split_tag_name(inner);
             let tag   = Tag::from_bytes(&ascii_lower(name_bytes));
             let attrs = parse_attrs(rest);
-            let self_closing = inner.ends_with(b"/") || tag.is_void();
-            if self_closing {
+            // let self_closing = inner.ends_with(b"/") || tag.is_void(); //sus it was reading the href and interpreting what was inside the liink as a self closing tag
+            let self_closing    = |mysterious_tag: &[u8]|->bool {
+                let trimmed = trim_ws(mysterious_tag);
+                let Some(before_slash) = trimmed.strip_suffix(b"/") else {
+                    return tag.is_void();
+                };
+                before_slash == name_bytes
+                    || before_slash.last().is_some_and(u8::is_ascii_whitespace) || tag.is_void()
+            };
+            let is_self_closing = self_closing(inner);
+            if is_self_closing {
                 Token { kind: TokenKind::SelfClose { tag, attrs }, span }
             } else {
                 Token { kind: TokenKind::OpenTag { tag, attrs }, span }
@@ -263,7 +272,7 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
 
 pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
     println!("parse");
-    let tokens = tokenize(src);
+    let tokens = tokenize(src); //sus?
     let mut dom  = Dom::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
 
@@ -271,6 +280,7 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
     let mut stack: Vec<(u32, Tag, Span)> = vec![(0, Tag::Root, Span::default())];
 
     for token in &tokens {
+        println!("{:?} at {}:{}", token.kind, token.span.line, token.span.col);
         let parent = stack.last().map(|s| s.0).unwrap_or(0);
 
         match &token.kind {
@@ -370,7 +380,7 @@ fn parse_attrs(src: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 // ---- Helpers -----------------------------------------------
 
-fn split_tag_name(src: &[u8]) -> (&[u8], &[u8]) {
+fn split_tag_name(src: &[u8]) -> (&[u8], &[u8]) { // returns the tag name, and wtv it was after it separately
     let end = src.iter().position(|b| b" \t\n\r/".contains(b)).unwrap_or(src.len());
     (&src[..end], if end < src.len() { &src[end..] } else { b"" })
 }
