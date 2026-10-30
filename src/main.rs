@@ -17,11 +17,9 @@ mod theme;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+use arboard::Clipboard;
 use winit::{
-    event::{Event, WindowEvent, KeyEvent, MouseScrollDelta},
-    event_loop::{EventLoop, ControlFlow},
-    keyboard::{KeyCode, ModifiersState, PhysicalKey},
-    window::WindowBuilder,
+    event::{Event, KeyEvent, MouseScrollDelta, WindowEvent}, event_loop::{ControlFlow, EventLoop}, keyboard::{KeyCode, ModifiersState, PhysicalKey}, window::WindowBuilder,
 };
 
 use crate::app::{App, Focus};
@@ -36,9 +34,8 @@ fn main() {
 
     let init_width = 1024.0;
     let mut page = Page::new();
-    let bytes = nav::fetch(&start_url).expect("initial navigation failed");
+    let bytes = nav::fetch(&start_url).expect("initial navigation failed"); // later should be the main page
     page.navigate_with_url(&bytes, &start_url, init_width, &text);
-
     println!("Parsed {} nodes", page.dom.len());
     if !page.diags.is_empty() {
         println!("\n── Parse diagnostics ──────────────────");
@@ -68,6 +65,12 @@ fn main() {
     let mut mouse_x: i32 = 0;
     let mut mouse_y: i32 = 0;
     let mut modifiers = ModifiersState::empty();
+    // Clipboard access is optional: a compositor may temporarily deny it, but
+    // that should not prevent the browser window from starting.
+    let mut clipboard = Clipboard::new().map_err(|err| {
+        eprintln!("clipboard unavailable: {err}");
+        err
+    }).ok();
 
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Wait);
@@ -101,6 +104,39 @@ fn main() {
                 }
 
                 if matches!(app.focus, Focus::UrlBar) {
+                    // Treat Ctrl as the command modifier on Linux/Windows and
+                    // Command (Super) as it on macOS. Copying the entire bar
+                    // is intentional for now: the URL bar has no selection
+                    // range yet.
+                    let command = modifiers.control_key() || modifiers.super_key();
+                    if command && key == KeyCode::KeyC {
+                        if let Some(clipboard) = &mut clipboard {
+                            if let Err(err) = clipboard.set_text(app.url_bar.text.clone()) {
+                                eprintln!("could not copy URL bar text: {err}");
+                            }
+                        }
+                        return;
+                    }
+
+                    if command && key == KeyCode::KeyV {
+                        if let Some(clipboard) = &mut clipboard {
+                            match clipboard.get_text() {
+                                Ok(pasted) => {
+                                    // The URL bar is a single-line field. This
+                                    // matches normal typing by dropping control
+                                    // characters such as a trailing newline.
+                                    for c in pasted.chars().filter(|c| !c.is_control()) {
+                                        app.url_bar.text.insert(app.url_bar.cursor, c);
+                                        app.url_bar.cursor += c.len_utf8();
+                                    }
+                                }
+                                Err(err) => eprintln!("could not paste into URL bar: {err}"),
+                            }
+                        }
+                        window.request_redraw();
+                        return;
+                    }
+
                     match key {
                         KeyCode::Escape => { app.blur(); }
                         KeyCode::Enter  => {
@@ -132,6 +168,9 @@ fn main() {
                                 app.url_bar.cursor += next.len_utf8();
                             }
                         }
+                        // KeyCode::ShiftLeft && KeyCode::ArrowRight => {
+
+                        // }
                         _ => {
                             if let Some(t) = typed_char {
                                 for c in t.chars().filter(|c| !c.is_control()) {
@@ -210,6 +249,8 @@ fn main() {
                     _ => {}
                 }
             }
+
+            // Event::WindowEvent { event: WindowEvent::KeyboardInput {  event{Control, KeyC}, is_synthetic } }
 
             Event::WindowEvent { event: WindowEvent::CursorMoved { position, .. }, .. } => {
                 mouse_x = position.x as i32;

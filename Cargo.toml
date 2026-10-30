@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 winit = "0.29"
 softbuffer = "0.4"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 fontdue = "0.9.3"
 rustls = "0.23.40"
 rustls-native-certs = "0.8.4"
