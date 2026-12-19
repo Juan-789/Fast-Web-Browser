@@ -10,23 +10,23 @@ use crate::parse::dom::{Dom, NULL, Span, Tag};
 
 #[derive(Debug)]
 pub enum ParseError {
-    UnclosedTag     { tag: Tag,  opened_at: Span },
-    UnexpectedClose { tag: Tag,  at: Span },
-    UnknownTag      { at: Span  },
+    UnclosedTag { tag: Tag, opened_at: Span },
+    UnexpectedClose { tag: Tag, at: Span },
+    UnknownTag { at: Span },
 }
 
 #[derive(Debug)]
 pub struct Diagnostic {
-    pub error:   ParseError,
+    pub error: ParseError,
     pub message: String,
-    pub hint:    String,
+    pub hint: String,
 }
 
 impl Diagnostic {
     fn unclosed(tag: Tag, opened_at: Span) -> Self {
         Self {
             message: format!("Unclosed <{:?}> tag", tag),
-            hint:    format!(
+            hint: format!(
                 "opened at line {}, col {} — add a closing tag or check nesting",
                 opened_at.line, opened_at.col
             ),
@@ -37,8 +37,8 @@ impl Diagnostic {
     fn unexpected_close(tag: Tag, at: Span) -> Self {
         Self {
             message: format!("Unexpected </{:?}> — no matching open tag", tag),
-            hint:    "Remove this closing tag or add the matching opening tag above it.".into(),
-            error:   ParseError::UnexpectedClose { tag, at },
+            hint: "Remove this closing tag or add the matching opening tag above it.".into(),
+            error: ParseError::UnexpectedClose { tag, at },
         }
     }
 }
@@ -53,9 +53,9 @@ unsafe fn find_char_avx2(character: u8, file: &[u8]) -> Vec<usize> {
     let mut offset = 0;
 
     while offset + 32 <= file.len() {
-        let chunk    = _mm256_loadu_si256(file.as_ptr().add(offset) as *const __m256i);
-        let needle   = _mm256_set1_epi8(character as i8);
-        let matches  = _mm256_cmpeq_epi8(chunk, needle);
+        let chunk = _mm256_loadu_si256(file.as_ptr().add(offset) as *const __m256i);
+        let needle = _mm256_set1_epi8(character as i8);
+        let matches = _mm256_cmpeq_epi8(chunk, needle);
         let mut mask = _mm256_movemask_epi8(matches) as u32;
 
         while mask != 0 {
@@ -95,10 +95,20 @@ fn find_lt_brackets(src: &[u8]) -> Vec<usize> {
 
 #[derive(Debug, Clone)]
 pub enum TokenKind {
-    OpenTag  { tag: Tag, attrs: Vec<(Vec<u8>, Vec<u8>)> },
-    CloseTag { tag: Tag },
-    Text     { content: Vec<u8> },
-    SelfClose{ tag: Tag, attrs: Vec<(Vec<u8>, Vec<u8>)> },
+    OpenTag {
+        tag: Tag,
+        attrs: Vec<(Vec<u8>, Vec<u8>)>,
+    },
+    CloseTag {
+        tag: Tag,
+    },
+    Text {
+        content: Vec<u8>,
+    },
+    SelfClose {
+        tag: Tag,
+        attrs: Vec<(Vec<u8>, Vec<u8>)>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -117,15 +127,22 @@ impl SourceMap {
     fn build(src: &[u8]) -> Self {
         let mut starts = vec![0u32];
         for (i, &b) in src.iter().enumerate() {
-            if b == b'\n' { starts.push(i as u32 + 1); }
+            if b == b'\n' {
+                starts.push(i as u32 + 1);
+            }
         }
-        Self { line_starts: starts }
+        Self {
+            line_starts: starts,
+        }
     }
 
     fn locate(&self, offset: usize) -> (u32, u32) {
         let offset = offset as u32;
-        let line = self.line_starts.partition_point(|&s| s <= offset).saturating_sub(1);
-        let col  = offset - self.line_starts[line];
+        let line = self
+            .line_starts
+            .partition_point(|&s| s <= offset)
+            .saturating_sub(1);
+        let col = offset - self.line_starts[line];
         (line as u32 + 1, col + 1)
     }
 }
@@ -133,15 +150,17 @@ impl SourceMap {
 // ---- Tokenizer ---------------------------------------------
 
 pub fn tokenize(src: &[u8]) -> Vec<Token> {
-    let map     = SourceMap::build(src);
-    let lt_pos  = find_lt_brackets(src);
+    let map = SourceMap::build(src);
+    let lt_pos = find_lt_brackets(src);
     let mut tokens = Vec::with_capacity(lt_pos.len() * 2);
     let mut cursor = 0usize;
 
     for &lt in &lt_pos {
         // A raw-text element may have consumed angle brackets which the
         // SIMD pre-scan found inside its contents.
-        if lt < cursor { continue; }
+        if lt < cursor {
+            continue;
+        }
 
         // text node before this tag
         if lt > cursor {
@@ -149,8 +168,15 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             if !text.is_empty() {
                 let (line, col) = map.locate(cursor);
                 tokens.push(Token {
-                    kind: TokenKind::Text { content: text.to_vec() },
-                    span: Span { byte_start: cursor as u32, byte_end: lt as u32, line, col },
+                    kind: TokenKind::Text {
+                        content: text.to_vec(),
+                    },
+                    span: Span {
+                        byte_start: cursor as u32,
+                        byte_end: lt as u32,
+                        line,
+                        col,
+                    },
                 });
             }
         }
@@ -166,8 +192,9 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
         let (line, col) = map.locate(lt);
         let span = Span {
             byte_start: lt as u32,
-            byte_end:   gt as u32 + 1,
-            line, col,
+            byte_end: gt as u32 + 1,
+            line,
+            col,
         };
 
         // skip comments and doctype
@@ -178,32 +205,53 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
 
         let token = if inner.starts_with(b"/") {
             // close tag
-            let name = trim_ws(inner[1..].split(|b| b" \t\n\r/".contains(b)).next().unwrap_or(&[]));
-            let tag  = Tag::from_bytes(&ascii_lower(name));
-            Token { kind: TokenKind::CloseTag { tag }, span }
+            let name = trim_ws(
+                inner[1..]
+                    .split(|b| b" \t\n\r/".contains(b))
+                    .next()
+                    .unwrap_or(&[]),
+            );
+            let tag = Tag::from_bytes(&ascii_lower(name));
+            Token {
+                kind: TokenKind::CloseTag { tag },
+                span,
+            }
         } else {
             // open or self-closing tag
             let (name_bytes, rest) = split_tag_name(inner);
-            let tag   = Tag::from_bytes(&ascii_lower(name_bytes));
+            let tag = Tag::from_bytes(&ascii_lower(name_bytes));
             let attrs = parse_attrs(rest);
             // let self_closing = inner.ends_with(b"/") || tag.is_void(); //sus it was reading the href and interpreting what was inside the liink as a self closing tag
-            let self_closing    = |mysterious_tag: &[u8]|->bool {
+            let self_closing = |mysterious_tag: &[u8]| -> bool {
                 let trimmed = trim_ws(mysterious_tag);
                 let Some(before_slash) = trimmed.strip_suffix(b"/") else {
                     return tag.is_void();
                 };
                 before_slash == name_bytes
-                    || before_slash.last().is_some_and(u8::is_ascii_whitespace) || tag.is_void()
+                    || before_slash.last().is_some_and(u8::is_ascii_whitespace)
+                    || tag.is_void()
             };
             let is_self_closing = self_closing(inner);
             if is_self_closing {
-                Token { kind: TokenKind::SelfClose { tag, attrs }, span }
+                Token {
+                    kind: TokenKind::SelfClose { tag, attrs },
+                    span,
+                }
             } else {
-                Token { kind: TokenKind::OpenTag { tag, attrs }, span }
+                Token {
+                    kind: TokenKind::OpenTag { tag, attrs },
+                    span,
+                }
             }
         };
 
-        let is_style_open = matches!(&token.kind, TokenKind::OpenTag { tag: Tag::Style, .. });
+        let is_style_open = matches!(
+            &token.kind,
+            TokenKind::OpenTag {
+                tag: Tag::Style,
+                ..
+            }
+        );
         tokens.push(token);
         cursor = gt + 1;
 
@@ -217,7 +265,9 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
                     if close_start > cursor {
                         let (line, col) = map.locate(cursor);
                         tokens.push(Token {
-                            kind: TokenKind::Text { content: src[cursor..close_start].to_vec() },
+                            kind: TokenKind::Text {
+                                content: src[cursor..close_start].to_vec(),
+                            },
                             span: Span {
                                 byte_start: cursor as u32,
                                 byte_end: close_start as u32,
@@ -241,7 +291,9 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             } else if cursor < src.len() {
                 let (line, col) = map.locate(cursor);
                 tokens.push(Token {
-                    kind: TokenKind::Text { content: src[cursor..].to_vec() },
+                    kind: TokenKind::Text {
+                        content: src[cursor..].to_vec(),
+                    },
                     span: Span {
                         byte_start: cursor as u32,
                         byte_end: src.len() as u32,
@@ -260,8 +312,15 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
         if !text.is_empty() {
             let (line, col) = map.locate(cursor);
             tokens.push(Token {
-                kind: TokenKind::Text { content: text.to_vec() },
-                span: Span { byte_start: cursor as u32, byte_end: src.len() as u32, line, col },
+                kind: TokenKind::Text {
+                    content: text.to_vec(),
+                },
+                span: Span {
+                    byte_start: cursor as u32,
+                    byte_end: src.len() as u32,
+                    line,
+                    col,
+                },
             });
         }
     }
@@ -273,7 +332,7 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
 pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
     println!("parse");
     let tokens = tokenize(src); //sus?
-    let mut dom  = Dom::new();
+    let mut dom = Dom::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
 
     // stack of (node_id, tag, span) — tracks open elements
@@ -316,9 +375,14 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
             TokenKind::Text { content } => {
                 // text always attaches to current parent — rich text, no exceptions
                 let parent_tag = stack.last().map(|s| s.1.clone());
-                let swallow = parent_tag.as_ref().map(|t| t.swallow_contents()).unwrap_or(false);
+                let swallow = parent_tag
+                    .as_ref()
+                    .map(|t| t.swallow_contents())
+                    .unwrap_or(false);
+
                 if !swallow && !content.is_empty() {
-                    dom.push_text_node(parent, content, token.span);
+                    let decoded = String::from_utf8_lossy(content).replace("&rsquo;", "’"); //need to add the rest, likely will need a lot
+                    dom.push_text_node(parent, decoded.as_bytes(), token.span);
                 }
             }
         }
@@ -341,35 +405,55 @@ fn parse_attrs(src: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 
     while i < src.len() {
         // skip whitespace
-        while i < src.len() && src[i].is_ascii_whitespace() { i += 1; }
-        if i >= src.len() { break; }
+        while i < src.len() && src[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= src.len() {
+            break;
+        }
 
         // read key
         let key_start = i;
-        while i < src.len() && src[i] != b'=' && !src[i].is_ascii_whitespace() { i += 1; }
+        while i < src.len() && src[i] != b'=' && !src[i].is_ascii_whitespace() {
+            i += 1;
+        }
         let key = src[key_start..i].to_vec();
-        if key.is_empty() { i += 1; continue; }
+        if key.is_empty() {
+            i += 1;
+            continue;
+        }
 
         // skip whitespace + =
-        while i < src.len() && src[i].is_ascii_whitespace() { i += 1; }
+        while i < src.len() && src[i].is_ascii_whitespace() {
+            i += 1;
+        }
         if i >= src.len() || src[i] != b'=' {
             attrs.push((key, b"true".to_vec()));
             continue;
         }
         i += 1; // skip =
-        while i < src.len() && src[i].is_ascii_whitespace() { i += 1; }
+        while i < src.len() && src[i].is_ascii_whitespace() {
+            i += 1;
+        }
 
         // read value
         let val = if i < src.len() && (src[i] == b'"' || src[i] == b'\'') {
-            let q = src[i]; i += 1;
+            let q = src[i];
+            i += 1;
             let start = i;
-            while i < src.len() && src[i] != q { i += 1; }
+            while i < src.len() && src[i] != q {
+                i += 1;
+            }
             let v = src[start..i].to_vec();
-            if i < src.len() { i += 1; } // skip closing quote
+            if i < src.len() {
+                i += 1;
+            } // skip closing quote
             v
         } else {
             let start = i;
-            while i < src.len() && !src[i].is_ascii_whitespace() { i += 1; }
+            while i < src.len() && !src[i].is_ascii_whitespace() {
+                i += 1;
+            }
             src[start..i].to_vec()
         };
 
@@ -380,14 +464,25 @@ fn parse_attrs(src: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 // ---- Helpers -----------------------------------------------
 
-fn split_tag_name(src: &[u8]) -> (&[u8], &[u8]) { // returns the tag name, and wtv it was after it separately
-    let end = src.iter().position(|b| b" \t\n\r/".contains(b)).unwrap_or(src.len());
+fn split_tag_name(src: &[u8]) -> (&[u8], &[u8]) {
+    // returns the tag name, and wtv it was after it separately
+    let end = src
+        .iter()
+        .position(|b| b" \t\n\r/".contains(b))
+        .unwrap_or(src.len());
     (&src[..end], if end < src.len() { &src[end..] } else { b"" })
 }
 
 fn trim_ws(s: &[u8]) -> &[u8] {
-    let s = s.iter().position(|b| !b.is_ascii_whitespace()).map(|i| &s[i..]).unwrap_or(b"");
-    s.iter().rposition(|b| !b.is_ascii_whitespace()).map(|i| &s[..=i]).unwrap_or(b"")
+    let s = s
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &s[i..])
+        .unwrap_or(b"");
+    s.iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map(|i| &s[..=i])
+        .unwrap_or(b"")
 }
 
 fn ascii_lower(s: &[u8]) -> Vec<u8> {
@@ -396,13 +491,17 @@ fn ascii_lower(s: &[u8]) -> Vec<u8> {
 
 fn find_style_end_tag(src: &[u8], start: usize) -> Option<usize> {
     const PREFIX: &[u8] = b"</style";
-    if start >= src.len() { return None; }
+    if start >= src.len() {
+        return None;
+    }
 
     src[start..]
         .windows(PREFIX.len())
         .enumerate()
         .find(|(offset, window)| {
-            if !window.eq_ignore_ascii_case(PREFIX) { return false; }
+            if !window.eq_ignore_ascii_case(PREFIX) {
+                return false;
+            }
             let boundary = start + offset + PREFIX.len();
             src.get(boundary)
                 .is_some_and(|byte| *byte == b'>' || byte.is_ascii_whitespace())
@@ -422,13 +521,25 @@ mod tests {
         source.extend_from_slice(b"</STYLE><p>visible</p>");
 
         let tokens = tokenize(&source);
-        assert!(matches!(tokens[0].kind, TokenKind::OpenTag { tag: Tag::Style, .. }));
+        assert!(matches!(
+            tokens[0].kind,
+            TokenKind::OpenTag {
+                tag: Tag::Style,
+                ..
+            }
+        ));
         match &tokens[1].kind {
             TokenKind::Text { content } => assert_eq!(content, css),
             other => panic!("expected raw style text, got {other:?}"),
         }
-        assert!(matches!(tokens[2].kind, TokenKind::CloseTag { tag: Tag::Style }));
-        assert!(matches!(tokens[3].kind, TokenKind::OpenTag { tag: Tag::P, .. }));
+        assert!(matches!(
+            tokens[2].kind,
+            TokenKind::CloseTag { tag: Tag::Style }
+        ));
+        assert!(matches!(
+            tokens[3].kind,
+            TokenKind::OpenTag { tag: Tag::P, .. }
+        ));
     }
 
     #[test]
@@ -452,6 +563,9 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         let style = dom.children_of(0).next().expect("style element");
         let text = dom.children_of(style).next().expect("style text node");
-        assert_eq!(dom.text_bytes(dom.text_data_of(text).unwrap()), b"p { content: '<not-a-tag>'; }");
+        assert_eq!(
+            dom.text_bytes(dom.text_data_of(text).unwrap()),
+            b"p { content: '<not-a-tag>'; }"
+        );
     }
 }
