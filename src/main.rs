@@ -29,7 +29,7 @@ use paint::Canvas;
 use text::Text;
 
 fn main() {
-    let start_url = "https://samconsidine.com/".to_owned();
+    let start_url = "https://thume.ca/".to_owned();
     let text = Text::new();
 
     let init_width = 1024.0;
@@ -109,6 +109,7 @@ fn main() {
                     // is intentional for now: the URL bar has no selection
                     // range yet.
                     let command = modifiers.control_key() || modifiers.super_key();
+                    let shift = modifiers.shift_key();
                     if command && key == KeyCode::KeyC {
                         if let Some(clipboard) = &mut clipboard {
                             if let Err(err) = clipboard.set_text(app.url_bar.text.clone()) {
@@ -164,13 +165,19 @@ fn main() {
                             }
                         }
                         KeyCode::ArrowRight => {
-                            if let Some(next) = app.url_bar.text[app.url_bar.cursor..].chars().next() {
-                                app.url_bar.cursor += next.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(next) = bar.text[o_cursor..].chars().next() {
+                                bar.cursor += next.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                }
                             }
                         }
-                        // KeyCode::ShiftLeft && KeyCode::ArrowRight => {
-
-                        // }
                         _ => {
                             if let Some(t) = typed_char {
                                 for c in t.chars().filter(|c| !c.is_control()) {
