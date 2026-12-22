@@ -160,8 +160,17 @@ fn main() {
                             }
                         }
                         KeyCode::ArrowLeft => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(prev) = bar.text[..o_cursor].chars().next_back() {
+                                bar.cursor -= prev.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                }
                             }
                         }
                         KeyCode::ArrowRight => {
