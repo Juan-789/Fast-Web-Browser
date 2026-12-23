@@ -14,7 +14,7 @@ mod style;
 mod text;
 mod theme;
 
-use std::num::NonZeroU32;
+use std::{cmp::{max, min}, num::NonZeroU32};
 use std::rc::Rc;
 
 use arboard::Clipboard;
@@ -110,10 +110,20 @@ fn main() {
                     // range yet.
                     let command = modifiers.control_key() || modifiers.super_key();
                     let shift = modifiers.shift_key();
+                    //check if there's any text selected???
+                
                     if command && key == KeyCode::KeyC {
                         if let Some(clipboard) = &mut clipboard {
-                            if let Err(err) = clipboard.set_text(app.url_bar.text.clone()) {
-                                eprintln!("could not copy URL bar text: {err}");
+                            let bar = &mut app.url_bar;
+                            if bar.selection.is_some() {
+                                let (a, c) = bar.selection.unwrap();
+                                if let Err(err) = clipboard.set_text(&bar.text[(min(a,c) as usize)..(max(a, c) as usize)]) {
+                                    eprintln!("could not copy selected URL bar text: {err}");
+                                }
+                            } else {
+                                if let Err(err) = clipboard.set_text(&bar.text.clone()) {
+                                    eprintln!("could not copy URL bar text: {err}");
+                                }
                             }
                         }
                         return;
@@ -154,9 +164,15 @@ fn main() {
                             }
                         }
                         KeyCode::Backspace => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
-                                app.url_bar.text.remove(app.url_bar.cursor);
+                            let bar = &mut app.url_bar;
+                                if let Some((a, b)) = bar.selection.take().filter(|(a, b)| a != b) {
+                                    let start = min(a, b);
+                                    let end = max(a, b);
+                                    bar.text.replace_range(start..end, "");
+                                    bar.cursor = start;
+                                } else if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
+                                    app.url_bar.cursor -= prev.len_utf8();
+                                    app.url_bar.text.remove(app.url_bar.cursor);
                             }
                         }
                         KeyCode::ArrowLeft => {
