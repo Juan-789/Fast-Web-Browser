@@ -186,6 +186,8 @@ fn main() {
                                                 None => o_cursor,
                                             };
                                     bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
                                 }
                             }
                         }
@@ -200,6 +202,8 @@ fn main() {
                                                 None => o_cursor,
                                             };
                                     bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
                                 }
                             }
                         }
