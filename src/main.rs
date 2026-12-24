@@ -226,8 +226,9 @@ fn main() {
                 match input::handle_key(key) {
                     Some(Action::Exit)        => elwt.exit(),
                     Some(Action::ScrollBy(dy)) => {
-                        let y = app.page.scroll_y + dy;
-                        app.page.set_scroll(y);
+                        let y = app.page.scroll_y.saturating_add(dy);
+                        let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                        app.page.set_scroll(y, viewport_height);
                         window.request_redraw();
                     }
                     _ => {}
@@ -241,8 +242,9 @@ fn main() {
                     MouseScrollDelta::LineDelta(_, y) => -(y * 40.0) as i32,
                     MouseScrollDelta::PixelDelta(pos) => -pos.y as i32,
                 };
-                let y = app.page.scroll_y + dy;
-                app.page.set_scroll(y);
+                let y = app.page.scroll_y.saturating_add(dy);
+                let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                app.page.set_scroll(y, viewport_height);
                 window.request_redraw();
             }
 
@@ -315,6 +317,7 @@ fn main() {
                 // Phases 3-4 only re-run when the viewport width actually
                 // changed — a pure scroll redraw never reaches build_layout_tree.
                 app.resize_if_needed(width, &text);
+                app.page.set_scroll(app.page.scroll_y, height.saturating_sub(app.chrome_mode.page_top()));
 
                 let mut buffer = surface.buffer_mut().unwrap();
                 let buf: &mut [u32] = &mut buffer;

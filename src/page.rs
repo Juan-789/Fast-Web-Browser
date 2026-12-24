@@ -90,8 +90,13 @@ impl Page {
     }
 
     // The only thing scrolling is allowed to touch.
-    pub fn set_scroll(&mut self, y: i32) {
-        self.scroll_y = y.max(0);
+    pub fn set_scroll(&mut self, y: i32, viewport_height: usize) {
+        let document_bottom = self.layout.boxes.first()
+            .map_or(0.0, |root| root.y + root.height);
+        let max_scroll = (document_bottom.ceil() as i32)
+            .saturating_sub(viewport_height.min(i32::MAX as usize) as i32)
+            .max(0);
+        self.scroll_y = y.clamp(0, max_scroll);
     }
 
     // JSON Lines dump of the current layout, for diffing against a
@@ -157,11 +162,29 @@ mod tests {
         assert_eq!(calls_after_navigate, 1);
 
         for y in [40, 80, 0, 400] {
-            page.set_scroll(y);
+            page.set_scroll(y, 0);
         }
 
         assert_eq!(page.layout_calls, calls_after_navigate, "scrolling must not re-run layout");
-        assert_eq!(page.scroll_y, 400);
+        assert_eq!(page.scroll_y, (page.layout.boxes[0].y + page.layout.boxes[0].height).ceil() as i32);
+    }
+
+    #[test]
+    fn scrolling_stops_at_document_edges_and_adjusts_to_viewport() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(b"<p>one</p><p>two</p><p>three</p>", 400.0, &text);
+        let bottom = (page.layout.boxes[0].y + page.layout.boxes[0].height).ceil() as i32;
+
+        page.set_scroll(i32::MAX, 20);
+        assert_eq!(page.scroll_y, (bottom - 20).max(0));
+        page.set_scroll(-1, 20);
+        assert_eq!(page.scroll_y, 0);
+        page.set_scroll(i32::MAX, bottom as usize + 100);
+        assert_eq!(page.scroll_y, 0);
+        page.set_scroll(i32::MAX, 20);
+        page.set_scroll(page.scroll_y, bottom as usize);
+        assert_eq!(page.scroll_y, 0);
     }
 
     #[test]
