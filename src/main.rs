@@ -29,7 +29,7 @@ use paint::Canvas;
 use text::Text;
 
 fn main() {
-    let start_url = "https://thume.ca/".to_owned();
+    let start_url = std::env::args().nth(1).unwrap_or_else(nav::rendering_example_url);
     let text = Text::new();
 
     let init_width = 1024.0;
