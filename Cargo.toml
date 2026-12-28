@@ -18,9 +18,9 @@ insomnio = { version = "0.1.0", path = "crates/insomnio" }
 [dev-dependencies]
 criterion = "0.8.2"
 
-[[bench]]
-name = "parser"
-harness = false
+# [[bench]]
+# name = "parser"
+# harness = false
 
 [profile.release]
 opt-level = 3
