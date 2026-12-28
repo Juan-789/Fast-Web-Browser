@@ -6,6 +6,7 @@
 // backgrounds, darkest to lightest
 pub const FIELD_BG:  u32 = 0xFF11110F; // url field — inset relative to chrome
 pub const CHROME_BG: u32 = 0xFF242420; // chrome bar
+pub const FIELD_SELECTION: u32 = 0xB3D7FF;
 
 // Document UA defaults. Keep these separate from the dark browser chrome:
 // a page without author CSS should start with Chrome-like white canvas,

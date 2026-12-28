@@ -14,7 +14,7 @@ mod style;
 mod text;
 mod theme;
 
-use std::num::NonZeroU32;
+use std::{cmp::{max, min}, num::NonZeroU32};
 use std::rc::Rc;
 
 use arboard::Clipboard;
@@ -29,7 +29,7 @@ use paint::Canvas;
 use text::Text;
 
 fn main() {
-    let start_url = "https://samconsidine.com/".to_owned();
+    let start_url = std::env::args().nth(1).unwrap_or_else(nav::rendering_example_url);
     let text = Text::new();
 
     let init_width = 1024.0;
@@ -109,10 +109,21 @@ fn main() {
                     // is intentional for now: the URL bar has no selection
                     // range yet.
                     let command = modifiers.control_key() || modifiers.super_key();
+                    let shift = modifiers.shift_key();
+                    //check if there's any text selected???
+                
                     if command && key == KeyCode::KeyC {
                         if let Some(clipboard) = &mut clipboard {
-                            if let Err(err) = clipboard.set_text(app.url_bar.text.clone()) {
-                                eprintln!("could not copy URL bar text: {err}");
+                            let bar = &mut app.url_bar;
+                            if bar.selection.is_some() {
+                                let (a, c) = bar.selection.unwrap();
+                                if let Err(err) = clipboard.set_text(&bar.text[(min(a,c) as usize)..(max(a, c) as usize)]) {
+                                    eprintln!("could not copy selected URL bar text: {err}");
+                                }
+                            } else {
+                                if let Err(err) = clipboard.set_text(&bar.text.clone()) {
+                                    eprintln!("could not copy URL bar text: {err}");
+                                }
                             }
                         }
                         return;
@@ -153,24 +164,49 @@ fn main() {
                             }
                         }
                         KeyCode::Backspace => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
-                                app.url_bar.text.remove(app.url_bar.cursor);
+                            let bar = &mut app.url_bar;
+                                if let Some((a, b)) = bar.selection.take().filter(|(a, b)| a != b) {
+                                    let start = min(a, b);
+                                    let end = max(a, b);
+                                    bar.text.replace_range(start..end, "");
+                                    bar.cursor = start;
+                                } else if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
+                                    app.url_bar.cursor -= prev.len_utf8();
+                                    app.url_bar.text.remove(app.url_bar.cursor);
                             }
                         }
                         KeyCode::ArrowLeft => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(prev) = bar.text[..o_cursor].chars().next_back() {
+                                bar.cursor -= prev.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
+                                }
                             }
                         }
                         KeyCode::ArrowRight => {
-                            if let Some(next) = app.url_bar.text[app.url_bar.cursor..].chars().next() {
-                                app.url_bar.cursor += next.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(next) = bar.text[o_cursor..].chars().next() {
+                                bar.cursor += next.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
+                                }
                             }
                         }
-                        // KeyCode::ShiftLeft && KeyCode::ArrowRight => {
-
-                        // }
                         _ => {
                             if let Some(t) = typed_char {
                                 for c in t.chars().filter(|c| !c.is_control()) {
@@ -190,8 +226,9 @@ fn main() {
                 match input::handle_key(key) {
                     Some(Action::Exit)        => elwt.exit(),
                     Some(Action::ScrollBy(dy)) => {
-                        let y = app.page.scroll_y + dy;
-                        app.page.set_scroll(y);
+                        let y = app.page.scroll_y.saturating_add(dy);
+                        let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                        app.page.set_scroll(y, viewport_height);
                         window.request_redraw();
                     }
                     _ => {}
@@ -205,8 +242,9 @@ fn main() {
                     MouseScrollDelta::LineDelta(_, y) => -(y * 40.0) as i32,
                     MouseScrollDelta::PixelDelta(pos) => -pos.y as i32,
                 };
-                let y = app.page.scroll_y + dy;
-                app.page.set_scroll(y);
+                let y = app.page.scroll_y.saturating_add(dy);
+                let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                app.page.set_scroll(y, viewport_height);
                 window.request_redraw();
             }
 
@@ -279,6 +317,7 @@ fn main() {
                 // Phases 3-4 only re-run when the viewport width actually
                 // changed — a pure scroll redraw never reaches build_layout_tree.
                 app.resize_if_needed(width, &text);
+                app.page.set_scroll(app.page.scroll_y, height.saturating_sub(app.chrome_mode.page_top()));
 
                 let mut buffer = surface.buffer_mut().unwrap();
                 let buf: &mut [u32] = &mut buffer;
