@@ -60,4 +60,7 @@ impl RenderedPage {
     pub fn pixels(&self) -> &[u8] {
         self.page.as_raw_bytes()
     }
+    pub fn save_png(&self, filename: &str) ->PdfiumResult<()> {
+        self.page.save(filename, Png)
+    }
 }
