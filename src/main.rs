@@ -210,10 +210,18 @@ fn main() {
                         _ => {
                             if let Some(t) = typed_char {
                                 for c in t.chars().filter(|c| !c.is_control()) {
-                                    app.url_bar.text.insert(app.url_bar.cursor, c);
-                                    app.url_bar.cursor += c.len_utf8();
-                                    println!("{}", app.url_bar.text);
-
+                                    let bar = &mut app.url_bar;
+                                    if let Some((a, b)) = bar.selection.take().filter(|(a, b)| a != b) {
+                                        let start = min(a, b);
+                                        let end = max(a, b);
+                                        bar.text.replace_range(start..end, &c.to_string());
+                                        app.url_bar.cursor += c.len_utf8();
+                                        println!("{}", app.url_bar.text);
+                                    } else {
+                                        app.url_bar.text.insert(app.url_bar.cursor, c);
+                                        app.url_bar.cursor += c.len_utf8();
+                                        println!("{}", app.url_bar.text);
+                                    }
                                 }
                             }
                         }   // printable chars — see note below
