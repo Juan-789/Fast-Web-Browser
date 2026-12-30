@@ -133,6 +133,11 @@ fn main() {
                         if let Some(clipboard) = &mut clipboard {
                             match clipboard.get_text() {
                                 Ok(pasted) => {
+                                    if app.url_bar.selection.is_some() {
+                                        if let Some((a,c)) = app.url_bar.selection.take(){
+                                        app.url_bar.text.replace_range(min(a,c)..max(a,c), "");
+                                        app.url_bar.cursor = min(a,c);}
+                                    }
                                     // The URL bar is a single-line field. This
                                     // matches normal typing by dropping control
                                     // characters such as a trailing newline.
