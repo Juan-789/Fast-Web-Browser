@@ -90,8 +90,13 @@ impl Page {
     }
 
     // The only thing scrolling is allowed to touch.
-    pub fn set_scroll(&mut self, y: i32) {
-        self.scroll_y = y.max(0);
+    pub fn set_scroll(&mut self, y: i32, viewport_height: usize) {
+        let document_bottom = self.layout.boxes.first()
+            .map_or(0.0, |root| root.y + root.height);
+        let max_scroll = (document_bottom.ceil() as i32)
+            .saturating_sub(viewport_height.min(i32::MAX as usize) as i32)
+            .max(0);
+        self.scroll_y = y.clamp(0, max_scroll);
     }
 
     // JSON Lines dump of the current layout, for diffing against a
@@ -148,6 +153,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normal_flow_collapses_spaces_across_inline_tags() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(b"<p> \thello    <span></span>\r\n world! </p><p>hel<b>lo</b> <i>world</i>!</p>",
+            600.0, &text);
+        let runs = &page.display.runs;
+        assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["hello", "world!", "hel", "lo", "world", "!"]);
+        let space = text.measure(" ", runs[0].font_size) as i32;
+        assert_eq!(runs[0].x, runs[2].x);
+        assert_eq!(runs[1].x, runs[0].x + runs[0].width + space);
+        assert_eq!(runs[3].x, runs[2].x + runs[2].width);
+        assert_eq!(runs[4].x, runs[3].x + runs[3].width + space);
+        assert_eq!(runs[5].x, runs[4].x + runs[4].width);
+    }
+
+    #[test]
+    fn wrapping_moves_the_entire_styled_word_and_discards_the_space() {
+        let text = Text::new();
+        let mut page = Page::new();
+        let html = b"<p>say hel<b>lo</b></p>";
+        page.navigate(html, 600.0, &text);
+        let wide = &page.display.runs;
+        // Allow exactly enough room for "say hel" on the first line.
+        let width = wide[1].x + wide[1].width - wide[0].x;
+        page.resize((width + 80) as f32, &text); // 40px page gutters
+        let runs = &page.display.runs;
+        assert!(runs[1].y > runs[0].y);
+        assert_eq!(runs[1].x, runs[0].x);
+        assert_eq!(runs[2].y, runs[1].y);
+        assert_eq!(runs[2].x, runs[1].x + runs[1].width);
+    }
+
+    #[test]
+    fn startup_fixture_loads_its_stylesheet_and_renders() {
+        let url = crate::nav::rendering_example_url();
+        let html = crate::nav::fetch(&url).unwrap();
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate_with_url(&html, &url, 360.0, &text);
+        assert!(page.display.runs.iter().any(|run| run.text == "Linked" && run.color == 0xff0000ff));
+        let href = page.display.runs.iter().find_map(|run| run.link.as_ref()).unwrap();
+        assert!(crate::nav::fetch(&crate::nav::resolve_relative_url(&url, href)).is_ok());
+        let mut pixels = vec![0; 360 * 640];
+        let mut canvas = paint::Canvas { buf: &mut pixels, width: 360, height: 640 };
+        paint::rasterize(&page.display, &mut canvas, &text, 0, 0);
+        page.set_scroll(i32::MAX, 640);
+        assert!(page.scroll_y > 0);
+        paint::rasterize(&page.display, &mut canvas, &text, page.scroll_y, 0);
+    }
+
+    #[test]
     fn scrolling_never_triggers_a_layout_pass() {
         let text = Text::new();
         let mut page = Page::new();
@@ -157,11 +214,29 @@ mod tests {
         assert_eq!(calls_after_navigate, 1);
 
         for y in [40, 80, 0, 400] {
-            page.set_scroll(y);
+            page.set_scroll(y, 0);
         }
 
         assert_eq!(page.layout_calls, calls_after_navigate, "scrolling must not re-run layout");
-        assert_eq!(page.scroll_y, 400);
+        assert_eq!(page.scroll_y, (page.layout.boxes[0].y + page.layout.boxes[0].height).ceil() as i32);
+    }
+
+    #[test]
+    fn scrolling_stops_at_document_edges_and_adjusts_to_viewport() {
+        let text = Text::new();
+        let mut page = Page::new();
+        page.navigate(b"<p>one</p><p>two</p><p>three</p>", 400.0, &text);
+        let bottom = (page.layout.boxes[0].y + page.layout.boxes[0].height).ceil() as i32;
+
+        page.set_scroll(i32::MAX, 20);
+        assert_eq!(page.scroll_y, (bottom - 20).max(0));
+        page.set_scroll(-1, 20);
+        assert_eq!(page.scroll_y, 0);
+        page.set_scroll(i32::MAX, bottom as usize + 100);
+        assert_eq!(page.scroll_y, 0);
+        page.set_scroll(i32::MAX, 20);
+        page.set_scroll(page.scroll_y, bottom as usize);
+        assert_eq!(page.scroll_y, 0);
     }
 
     #[test]

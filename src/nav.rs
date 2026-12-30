@@ -13,10 +13,18 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, NetworkError> {
     net::fetch_website_html(url)
 }
 
+pub fn rendering_example_url() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/rendering/index.html")
+        .replace('\\', "/");
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
 // Resolve a link's href against the page it was found on.
 pub fn resolve_relative_url(current: &str, href: &str) -> String { // in the future we can do a spoofing check
     if href.starts_with("http://") || href.starts_with("https://") {
         href.to_string()
+    } else if href.starts_with('#') {
+        format!("{}{href}", current.split('#').next().unwrap_or(current))
     } else if href.starts_with('/') {
         let rest = current.trim_start_matches("https://").trim_start_matches("http://");
         let host = rest.split('/').next().unwrap_or("");
@@ -59,7 +67,7 @@ fn normalize_url_path(url: &str, origin: &str) -> String {
 }
 
 pub fn url_fixup(url: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") {
+    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:///") {
         return url.to_string();
     }
 
