@@ -1,9 +1,15 @@
-use std::{io, process::id};
-use windows_sys::Win32::System::{Threading::GetCurrentProcess, 
-    ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS}};
+use std::{io, process::id, time::{self, Instant}};
+use windows_sys::Win32::System::{ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX}, Threading::GetCurrentProcess};
 // use models::Handle;
 use std::ffi::c_void;
 use std::mem::size_of;
+
+use crate::event::{Event, EventKind};
+
+//api and mod declaration
+// 
+// 
+pub mod event;
 
 pub fn get_current_pid() -> u32 {
     id()
@@ -28,6 +34,28 @@ pub fn get_process_stats() -> io::Result<PROCESS_MEMORY_COUNTERS>{
     Ok(counters)
 }
 
+pub fn get_process_stats_ex1() -> io::Result<PROCESS_MEMORY_COUNTERS_EX>{
+    let process = get_current_process();
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let ptr= std::ptr::from_mut(&mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
+    let yayyy = unsafe {
+        GetProcessMemoryInfo(process, ptr, cb)
+    };
+    if yayyy == 0 {
+        return  Err(io::Error::last_os_error());
+    }
+    Ok(counters)
+}
+
+pub fn memory_layout(name: &'static str, time: time::Instant, kind: EventKind) {
+    let event = Event {
+        name: name,
+        timestamp: time,
+        kind: kind,
+    };
+    println!("{:}", event);
+}
 
 #[cfg(all(test, windows))]
 mod tests {
