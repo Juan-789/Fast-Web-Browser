@@ -10,7 +10,7 @@ use rustls_native_certs::load_native_certs;
 use rustls::{ClientConfig, ClientConnection, StreamOwned, server};
 use std::sync::Arc;
 
-enum Scheme { Http, Https }
+enum Scheme { Http, Https, File }
 
 struct ParsedUrl {
     scheme: Scheme,
@@ -24,6 +24,17 @@ fn parse_url(url: &str) -> Result<ParsedUrl, NetworkError> {
         (Scheme::Https, &url[8..])
     } else if url.starts_with("http://") {
         (Scheme::Http, &url[7..])
+    } else if let Some(path) = url.strip_prefix("file://") {
+        let path = path.split(['?', '#']).next().unwrap_or("");
+        if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') {
+            return Err(NetworkError::InvalidUrl(url.to_owned()));
+        }
+        #[cfg(windows)]
+        let path = path.strip_prefix('/').filter(|p| {
+            p.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && p.as_bytes().get(1..3) == Some(b":/")
+        }).ok_or_else(|| NetworkError::InvalidUrl(url.to_owned()))?;
+        return Ok(ParsedUrl { scheme: Scheme::File, host: String::new(), port: 0, path: path.to_owned() });
     } else {
         return Err(NetworkError::InvalidUrl(url.to_string()));
     };
@@ -35,7 +46,7 @@ fn parse_url(url: &str) -> Result<ParsedUrl, NetworkError> {
 
     let (host, port) = match host_port.find(':') {
         Some(i) => (host_port[..i].to_string(), host_port[i+1..].parse().unwrap_or(80)),
-        None    => (host_port.to_string(), match scheme { Scheme::Https => 443, Scheme::Http => 80 }),
+        None    => (host_port.to_string(), if matches!(scheme, Scheme::Https) { 443 } else { 80 }),
     };
 
     Ok(ParsedUrl { scheme, host, port, path })
@@ -74,9 +85,6 @@ impl From<io::Error> for NetworkError {
 pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
     //only positive results are like 200s, bad results go up to 500s
     let parsed = parse_url(url)?;
-    let addr = format!("{}:{}", parsed.host, parsed.port);
-    let tcp = TcpStream::connect(&addr).map_err(NetworkError::Connect)?;
-
     let request = format!(
         "GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n",
         parsed.path, parsed.host
@@ -85,12 +93,14 @@ pub fn fetch_website_html(url: &str) -> Result<Vec<u8>, NetworkError> {
     let mut raw = Vec::new();
 
     match parsed.scheme {
+        Scheme::File => return std::fs::read(&parsed.path).map_err(NetworkError::Read),
         Scheme::Http => {
-            let mut stream = tcp;
+            let mut stream = TcpStream::connect((parsed.host.as_str(), parsed.port)).map_err(NetworkError::Connect)?;
             stream.write_all(request.as_bytes()).map_err(NetworkError::Write)?;
             stream.read_to_end(&mut raw).map_err(NetworkError::Read)?;
         }
         Scheme::Https => {
+            let tcp = TcpStream::connect((parsed.host.as_str(), parsed.port)).map_err(NetworkError::Connect)?;
             let server_name = ServerName::try_from(parsed.host.clone())
                 .map_err(|_| NetworkError::InvalidUrl(parsed.host.clone()))?;
             let conn = ClientConnection::new(tls_config(), server_name.clone())
@@ -118,10 +128,10 @@ pub fn dns_lookup(host: &str, port: u16) -> Result<Vec<SocketAddr>, NetworkError
         .to_socket_addrs()
         .map_err(|e| NetworkError::DnsResolutionFailed(e.to_string()))?
         .collect::<Vec<SocketAddr>>();
-    
+
     if addrs.is_empty() {
     return Err(NetworkError::DnsResolutionFailed(host.to_string()))
-    } 
+    }
 
     Ok(addrs)
 }

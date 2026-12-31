@@ -14,7 +14,7 @@ mod style;
 mod text;
 mod theme;
 
-use std::num::NonZeroU32;
+use std::{cmp::{max, min}, num::NonZeroU32};
 use std::rc::Rc;
 
 use arboard::Clipboard;
@@ -22,20 +22,48 @@ use winit::{
     event::{Event, KeyEvent, MouseScrollDelta, WindowEvent}, event_loop::{ControlFlow, EventLoop}, keyboard::{KeyCode, ModifiersState, PhysicalKey}, window::WindowBuilder,
 };
 
+#[cfg(windows)]
+use insomnio::get_process_stats;
+
 use crate::app::{App, Focus};
 use crate::page::Page;
 use input::Action;
 use paint::Canvas;
 use text::Text;
 
-fn main() {
-    let start_url = "https://samconsidine.com/".to_owned();
-    let text = Text::new();
+#[cfg(windows)]
+fn log_memory(stage: &str) {
+    match get_process_stats() {
+        Ok(stats) => {
+            let mib = 1_048_576.0;
 
+            println!(
+                "[Insomnio] {:<22} RAM: {:>8.3} MiB | Peak: {:>8.3} MiB | Faults: {}",
+                stage,
+                stats.WorkingSetSize as f64 / mib,
+                stats.PeakWorkingSetSize as f64 / mib,
+                stats.PageFaultCount
+            );
+        }
+        Err(e) => eprintln!("[Insomnio] {e}"),
+    }
+}
+
+#[cfg(not(windows))]
+fn log_memory(_: &str) {}
+
+fn main() {
+    log_memory("Startup");
+    let start_url = std::env::args().nth(1).unwrap_or_else(nav::rendering_example_url);
+    let text = Text::new();
+    log_memory("Text init");
     let init_width = 1024.0;
     let mut page = Page::new();
+    log_memory("empty page");
     let bytes = nav::fetch(&start_url).expect("initial navigation failed"); // later should be the main page
+    log_memory("HTML Fetched");
     page.navigate_with_url(&bytes, &start_url, init_width, &text);
+    log_memory("Page processed");
     println!("Parsed {} nodes", page.dom.len());
     if !page.diags.is_empty() {
         println!("\n── Parse diagnostics ──────────────────");
@@ -44,11 +72,11 @@ fn main() {
             println!("    hint: {}", d.hint);
         }
     }
-
     let mut app = App::new(start_url, page, init_width as usize);
-
+    log_memory("App initialized");
     // --- window setup ----------------------------------------------------
     let event_loop = EventLoop::new().expect("Failed to create event loop");
+    log_memory("Event Loop");
     let window = Rc::new(
         WindowBuilder::new()
             .with_title("macondo")
@@ -56,12 +84,14 @@ fn main() {
             .build(&event_loop)
             .expect("Failed to create window"),
     );
+    log_memory("window created");
 
     let context = softbuffer::Context::new(window.clone())
         .expect("Failed to create softbuffer context");
+    log_memory("softbuffer context");
     let mut surface = softbuffer::Surface::new(&context, window.clone())
         .expect("Failed to create softbuffer surface");
-
+    log_memory("softbuffer context");
     let mut mouse_x: i32 = 0;
     let mut mouse_y: i32 = 0;
     let mut modifiers = ModifiersState::empty();
@@ -71,7 +101,8 @@ fn main() {
         eprintln!("clipboard unavailable: {err}");
         err
     }).ok();
-
+    log_memory("clipboard");
+    let mut first_frame = true;
     event_loop.run(move |event, elwt| {
         elwt.set_control_flow(ControlFlow::Wait);
 
@@ -102,6 +133,10 @@ fn main() {
                     }
                     return;
                 }
+                if modifiers.control_key() && key == KeyCode::KeyM {
+                    log_memory("Manual snapshot");
+                    return;
+                }
 
                 if matches!(app.focus, Focus::UrlBar) {
                     // Treat Ctrl as the command modifier on Linux/Windows and
@@ -109,10 +144,21 @@ fn main() {
                     // is intentional for now: the URL bar has no selection
                     // range yet.
                     let command = modifiers.control_key() || modifiers.super_key();
+                    let shift = modifiers.shift_key();
+                    //check if there's any text selected???
+                
                     if command && key == KeyCode::KeyC {
                         if let Some(clipboard) = &mut clipboard {
-                            if let Err(err) = clipboard.set_text(app.url_bar.text.clone()) {
-                                eprintln!("could not copy URL bar text: {err}");
+                            let bar = &mut app.url_bar;
+                            if bar.selection.is_some() {
+                                let (a, c) = bar.selection.unwrap();
+                                if let Err(err) = clipboard.set_text(&bar.text[(min(a,c) as usize)..(max(a, c) as usize)]) {
+                                    eprintln!("could not copy selected URL bar text: {err}");
+                                }
+                            } else {
+                                if let Err(err) = clipboard.set_text(&bar.text.clone()) {
+                                    eprintln!("could not copy URL bar text: {err}");
+                                }
                             }
                         }
                         return;
@@ -149,28 +195,56 @@ fn main() {
                             println!("res: {}", &resolved);
                             if !resolved.is_empty() {//i dont like this
                                 let w = window.inner_size().width as f32;
+                                log_memory("before nav enter");
                                 app.navigate_to(resolved, w, &text);
+                                log_memory("after nav enter");
+                                first_frame = true
                             }
                         }
                         KeyCode::Backspace => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
-                                app.url_bar.text.remove(app.url_bar.cursor);
+                            let bar = &mut app.url_bar;
+                                if let Some((a, b)) = bar.selection.take().filter(|(a, b)| a != b) {
+                                    let start = min(a, b);
+                                    let end = max(a, b);
+                                    bar.text.replace_range(start..end, "");
+                                    bar.cursor = start;
+                                } else if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
+                                    app.url_bar.cursor -= prev.len_utf8();
+                                    app.url_bar.text.remove(app.url_bar.cursor);
                             }
                         }
                         KeyCode::ArrowLeft => {
-                            if let Some(prev) = app.url_bar.text[..app.url_bar.cursor].chars().next_back() {
-                                app.url_bar.cursor -= prev.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(prev) = bar.text[..o_cursor].chars().next_back() {
+                                bar.cursor -= prev.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
+                                }
                             }
                         }
                         KeyCode::ArrowRight => {
-                            if let Some(next) = app.url_bar.text[app.url_bar.cursor..].chars().next() {
-                                app.url_bar.cursor += next.len_utf8();
+                            let bar = &mut app.url_bar;
+                            let o_cursor = bar.cursor;
+                            if let Some(next) = bar.text[o_cursor..].chars().next() {
+                                bar.cursor += next.len_utf8();
+                                if shift {
+                                    let anchor = match bar.selection {
+                                                Some((anchor, _)) => anchor,
+                                                None => o_cursor,
+                                            };
+                                    bar.select(anchor, bar.cursor);
+                                } else if !shift {
+                                    bar.selection = None;
+                                }
                             }
                         }
-                        // KeyCode::ShiftLeft && KeyCode::ArrowRight => {
-
-                        // }
                         _ => {
                             if let Some(t) = typed_char {
                                 for c in t.chars().filter(|c| !c.is_control()) {
@@ -190,8 +264,9 @@ fn main() {
                 match input::handle_key(key) {
                     Some(Action::Exit)        => elwt.exit(),
                     Some(Action::ScrollBy(dy)) => {
-                        let y = app.page.scroll_y + dy;
-                        app.page.set_scroll(y);
+                        let y = app.page.scroll_y.saturating_add(dy);
+                        let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                        app.page.set_scroll(y, viewport_height);
                         window.request_redraw();
                     }
                     _ => {}
@@ -205,8 +280,9 @@ fn main() {
                     MouseScrollDelta::LineDelta(_, y) => -(y * 40.0) as i32,
                     MouseScrollDelta::PixelDelta(pos) => -pos.y as i32,
                 };
-                let y = app.page.scroll_y + dy;
-                app.page.set_scroll(y);
+                let y = app.page.scroll_y.saturating_add(dy);
+                let viewport_height = (window.inner_size().height as usize).saturating_sub(app.chrome_mode.page_top());
+                app.page.set_scroll(y, viewport_height);
                 window.request_redraw();
             }
 
@@ -238,7 +314,10 @@ fn main() {
                         let resolved = nav::resolve_relative_url(&app.url, &href);
                         if !resolved.is_empty() {
                             let w = window.inner_size().width as f32;
+                            log_memory("before nav click");
                             app.navigate_to(resolved, w, &text);
+                            log_memory("after nav click");
+                            first_frame = true;
                             window.request_redraw();
                         }
                     }
@@ -275,27 +354,36 @@ fn main() {
                     NonZeroU32::new(size.width).unwrap(),
                     NonZeroU32::new(size.height).unwrap(),
                 ).unwrap();
-
+                if first_frame {log_memory("surface resized");}
                 // Phases 3-4 only re-run when the viewport width actually
                 // changed — a pure scroll redraw never reaches build_layout_tree.
                 app.resize_if_needed(width, &text);
-
+                app.page.set_scroll(app.page.scroll_y, height.saturating_sub(app.chrome_mode.page_top()));
+                if first_frame {log_memory("layout updated");}
                 let mut buffer = surface.buffer_mut().unwrap();
+                if first_frame {log_memory("buffer acquired");}
                 let buf: &mut [u32] = &mut buffer;
                 let mut canvas = Canvas { buf, width, height };
 
                 paint::rasterize(&app.page.display, &mut canvas, &text, app.page.scroll_y, app.chrome_mode.page_top());
+                if first_frame {log_memory("rasterize");}
                 chrome::paint_chrome(&mut canvas, &app.chrome_mode, &app.focus, &app.url_bar, &text);
-
+                if first_frame {log_memory("chrome painted");}
                 if !app.page.diags.is_empty() {
                     paint::paint_diagnostics(&app.page.diags, height / 2, &mut canvas, &text);
                 }
                 paint::paint_debug_overlay(&app.page.dom, &mut canvas, &text);
-
+                if first_frame{log_memory(("debug overlay"));}
                 buffer.present().unwrap();
+                if first_frame {
+                    log_memory("Frame presented");
+                    first_frame = false;
+                }
             }
 
             _ => {}
         }
     }).expect("Event loop error");
 }
+
+

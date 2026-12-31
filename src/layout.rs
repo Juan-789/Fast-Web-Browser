@@ -10,7 +10,10 @@ use crate::text::Text;
 
 const MARGIN_X:  f32 = 40.0;
 const TOP_MARGIN: f32 = 20.0;
-const WORD_GAP:  f32 = 6.0;
+
+fn collapsible_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BoxKind {
@@ -147,6 +150,10 @@ struct Cursor {
     base_line_height: f32,
     text_align: TextAlign,
     line_start: usize,
+    pending_space: Option<f32>,
+    // A word can have several styled fragments, as in hel<b>lo</b>.
+    word_fragments: Vec<u32>,
+    word_width: f32,
 }
 
 struct Builder<'a> {
@@ -158,9 +165,10 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn finish_line(&mut self, cur: &mut Cursor) {
+    fn finish_line(&mut self, cur: &mut Cursor, end: usize) {
+        cur.pending_space = None;
         if cur.x > cur.left {
-            let used = (cur.x - cur.left - WORD_GAP).max(0.0);
+            let used = cur.x - cur.left;
             let free = (cur.right - cur.left - used).max(0.0);
             let offset = match cur.text_align {
                 TextAlign::Left => 0.0,
@@ -168,8 +176,8 @@ impl<'a> Builder<'a> {
                 TextAlign::Right => free,
             };
             if offset != 0.0 {
-                for box_ in &mut self.tree.boxes[cur.line_start..] {
-                    if matches!(box_.kind, BoxKind::Inline | BoxKind::Word) {
+                for box_ in &mut self.tree.boxes[cur.line_start..end] {
+                    if box_.kind == BoxKind::Word {
                         box_.x += offset;
                     }
                 }
@@ -177,8 +185,29 @@ impl<'a> Builder<'a> {
             cur.x = cur.left;
             cur.y += cur.line_height;
             cur.line_height = cur.base_line_height;
-            cur.line_start = self.tree.boxes.len();
+            cur.line_start = end;
         }
+    }
+
+    fn place_word(&mut self, cur: &mut Cursor) {
+        let Some(&first) = cur.word_fragments.first() else { return };
+        let gap = cur.pending_space.take().unwrap_or(0.0);
+        if cur.x > cur.left {
+            if cur.x + gap + cur.word_width > cur.right {
+                self.finish_line(cur, first as usize);
+            } else {
+                cur.x += gap;
+            }
+        }
+        for id in cur.word_fragments.drain(..) {
+            let fragment = &mut self.tree.boxes[id as usize];
+            let style = &self.styles[fragment.node_id.unwrap() as usize].inherited;
+            fragment.x = cur.x;
+            fragment.y = cur.y + style.font_size;
+            cur.x += fragment.width;
+            cur.line_height = cur.line_height.max(style.line_height);
+        }
+        cur.word_width = 0.0;
     }
 
     // Lays out `container_node`'s children under `container_box`, applying
@@ -229,6 +258,7 @@ impl<'a> Builder<'a> {
         self.tree.boxes[anon as usize].y = top;
 
         self.layout_inline_run(run, anon, cur);
+        self.finish_line(cur, self.tree.boxes.len());
 
         self.tree.boxes[anon as usize].width  = (cur.right - cur.left).max(0.0);
         self.tree.boxes[anon as usize].height = (cur.y - top).max(0.0);
@@ -249,7 +279,8 @@ impl<'a> Builder<'a> {
         let padding_bottom = computed.reset.padding_bottom;
         let padding_left = computed.reset.padding_left;
 
-        self.finish_line(cur);
+        self.place_word(cur);
+        self.finish_line(cur, self.tree.boxes.len());
         cur.y += margin_top;
 
         let available = (cur.right - cur.left).max(0.0);
@@ -287,20 +318,25 @@ impl<'a> Builder<'a> {
             base_line_height: computed.inherited.line_height,
             text_align: computed.inherited.text_align,
             line_start: self.tree.boxes.len(),
+            pending_space: None,
+            word_fragments: Vec::new(),
+            word_width: 0.0,
         };
         self.layout_block_children(node, b, &mut inner);
-        self.finish_line(&mut inner);
+        self.finish_line(&mut inner, self.tree.boxes.len());
 
         self.tree.boxes[b as usize].width  = content_width + padding_left + padding_right;
         self.tree.boxes[b as usize].height = (inner.y - top).max(0.0) + padding_bottom;
         cur.y = inner.y + padding_bottom + margin_bottom;
         cur.x = cur.left;
+        cur.line_start = self.tree.boxes.len();
     }
 
     fn layout_inline_run(&mut self, nodes: &[u32], parent_box: u32, cur: &mut Cursor) {
         for &node in nodes {
             self.layout_inline_node(node, parent_box, cur);
         }
+        self.place_word(cur);
     }
 
     // Flattens one inline-level DOM node into the running flow: measures
@@ -326,43 +362,37 @@ impl<'a> Builder<'a> {
 
         if let Some(td) = self.dom.text_data_of(node) {
             let bytes = self.dom.text_bytes(td);
-            let s = std::str::from_utf8(bytes).unwrap_or("?");
             let font_size   = computed.inherited.font_size;
-            let line_height = computed.inherited.line_height;
-
-            for word in s.split_whitespace() {
-                let w = self.text.measure_styled(word, font_size, computed.inherited.bold) as f32;
-                cur.line_height = cur.line_height.max(line_height);
-                if cur.x + w + WORD_GAP > cur.right && cur.x > cur.left {
-                    self.finish_line(cur);
+            let mut offset = td.text_start;
+            for run in bytes.chunk_by(|a, b| collapsible_space(*a) == collapsible_space(*b)) {
+                let start = offset;
+                offset += run.len() as u32;
+                if collapsible_space(run[0]) {
+                    self.place_word(cur);
+                    if cur.x > cur.left && cur.pending_space.is_none() {
+                        cur.pending_space = Some(self.text.measure_styled(" ", font_size, computed.inherited.bold) as f32);
+                    }
+                    continue;
                 }
 
-                let word_start = td.text_start + (word.as_ptr() as usize - s.as_ptr() as usize) as u32;
+                let word = std::str::from_utf8(run).expect("DOM text is UTF-8");
+                let w = self.text.measure_styled(word, font_size, computed.inherited.bold) as f32;
                 let wb = self.tree.push_box(inline_box, BoxKind::Word, Some(node));
                 let wbx = &mut self.tree.boxes[wb as usize];
-                wbx.x = cur.x;
-                // Cursor y is the line box's top edge. Text rasterization
-                // takes a baseline, so store a baseline inside that line
-                // rather than on its top edge; block backgrounds can then
-                // correctly sit behind their glyphs.
-                wbx.y = cur.y + font_size;
                 wbx.width  = w;
                 wbx.height = font_size;
-                wbx.text_start = word_start;
+                wbx.text_start = start;
                 wbx.text_len   = word.len() as u32;
 
-                cur.x += w + WORD_GAP;
+                cur.word_fragments.push(wb);
+                cur.word_width += w;
             }
         }
 
         let children: Vec<u32> = self.dom.children_of(node).collect();
-        self.layout_inline_run(&children, inline_box, cur);
-
-        // An inline box that wraps across lines can't be one rectangle —
-        // this is a best-effort bounding width/height, informational only
-        // (paint reads Word boxes directly, never this one).
-        self.tree.boxes[inline_box as usize].width  = (cur.x - start_x).max(0.0);
-        self.tree.boxes[inline_box as usize].height = computed.inherited.line_height;
+        for child in children {
+            self.layout_inline_node(child, inline_box, cur);
+        }
     }
 }
 
@@ -385,13 +415,45 @@ pub fn build_layout_tree(dom: &Dom, styles: &[ComputedStyle], viewport_w: f32, t
         base_line_height: Inherited::root_defaults().line_height,
         text_align: TextAlign::Left,
         line_start: b.tree.boxes.len(),
+        pending_space: None,
+        word_fragments: Vec::new(),
+        word_width: 0.0,
     };
     b.layout_block_children(0, root_box, &mut cur); // dom node 0 is the synthetic Root
-    b.finish_line(&mut cur);
+    b.finish_line(&mut cur, b.tree.boxes.len());
 
     let root = &mut b.tree.boxes[root_box as usize];
     root.width  = viewport_w - 2.0 * MARGIN_X;
     root.height = (cur.y - TOP_MARGIN).max(0.0);
 
+    // Word placement and line alignment are now final. Bound each inline
+    // element by its children, working from the leaves up.
+    for id in (0..b.tree.boxes.len()).rev() {
+        if b.tree.boxes[id].kind != BoxKind::Inline { continue; }
+        let mut child = b.tree.boxes[id].first_child;
+        let mut left = f32::INFINITY;
+        let mut top = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        while child != NULL {
+            let bx = &b.tree.boxes[child as usize];
+            if bx.width > 0.0 {
+                let (y, height) = if bx.kind == BoxKind::Word {
+                    (bx.y - bx.height, styles[bx.node_id.unwrap() as usize].inherited.line_height)
+                } else {
+                    (bx.y, bx.height)
+                };
+                left = left.min(bx.x);
+                top = top.min(y);
+                right = right.max(bx.x + bx.width);
+                bottom = bottom.max(y + height);
+            }
+            child = bx.next_sibling;
+        }
+        if left.is_finite() {
+            let bx = &mut b.tree.boxes[id];
+            (bx.x, bx.y, bx.width, bx.height) = (left, top, right - left, bottom - top);
+        }
+    }
     b.tree
 }

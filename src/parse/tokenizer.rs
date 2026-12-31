@@ -4,7 +4,10 @@
 //  The SIMD indexer is the fast-path scanner.
 // ============================================================
 
+use std::collections::HashMap;
+
 use crate::parse::dom::{Dom, NULL, Span, Tag};
+use aho_corasick::{AhoCorasick, PatternID};
 
 // ---- Diagnostics -------------------------------------------
 
@@ -155,16 +158,16 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
     let mut tokens = Vec::with_capacity(lt_pos.len() * 2);
     let mut cursor = 0usize;
 
-    for &lt in &lt_pos {
+    for &lt in &lt_pos { // all the <
         // A raw-text element may have consumed angle brackets which the
         // SIMD pre-scan found inside its contents.
-        if lt < cursor {
+        if lt < cursor { //<...
             continue;
         }
 
         // text node before this tag
-        if lt > cursor {
-            let text = trim_ws(&src[cursor..lt]);
+        if lt > cursor { //before the <
+            let text = &src[cursor..lt];
             if !text.is_empty() {
                 let (line, col) = map.locate(cursor);
                 tokens.push(Token {
@@ -223,7 +226,7 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             let attrs = parse_attrs(rest);
             // let self_closing = inner.ends_with(b"/") || tag.is_void(); //sus it was reading the href and interpreting what was inside the liink as a self closing tag
             let self_closing = |mysterious_tag: &[u8]| -> bool {
-                let trimmed = trim_ws(mysterious_tag);
+                let trimmed = mysterious_tag;
                 let Some(before_slash) = trimmed.strip_suffix(b"/") else {
                     return tag.is_void();
                 };
@@ -308,7 +311,7 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
 
     // trailing text
     if cursor < src.len() {
-        let text = trim_ws(&src[cursor..]);
+        let text = &src[cursor..];
         if !text.is_empty() {
             let (line, col) = map.locate(cursor);
             tokens.push(Token {
@@ -324,9 +327,14 @@ pub fn tokenize(src: &[u8]) -> Vec<Token> {
             });
         }
     }
+    // println!("TOKENS: {:?}", tokens);
     tokens
 }
 
+// struct Replacer<'a> { // do later, less heap and more cache locality
+//     ac: AhoCorasick,
+//     values: Vec
+// }
 // ---- Parser (tokens → flat DOM) ----------------------------
 
 pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
@@ -379,8 +387,17 @@ pub fn parse(src: &[u8]) -> (Dom, Vec<Diagnostic>) {
                     .as_ref()
                     .map(|t| t.swallow_contents())
                     .unwrap_or(false);
+                let map = HashMap::from([("&rsquo;", "’"), ("&amp;", "&"), ("&lt;", "<"), ("&raquo;", "»"),
+("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&nbsp;", "\u{00A0}"), ("&lsquo;", "‘"),
+("&ldquo;", "“"), ("&rdquo;", "”"), ("&ndash;", "–"), ("&mdash;", "—"), ("&hellip;", "…"), 
+("&bull;", "•"), ("&middot;", "·"), ("&copy;", "©"), ("&reg;", "®"), ("&trade;", "™"), ("&euro;", "€"), ("&pound;", "£")
+                ]);
+                let ac = AhoCorasick::new(map.keys()).unwrap();
 
                 if !swallow && !content.is_empty() {
+                    let values: Vec<&str> = map.values().copied().collect();
+                    let decoded = ac.replace_all(&String::from_utf8_lossy(content), &values);
+
                     let decoded = String::from_utf8_lossy(content).replace("&rsquo;", "’"); //need to add the rest, likely will need a lot
                     dom.push_text_node(parent, decoded.as_bytes(), token.span);
                 }

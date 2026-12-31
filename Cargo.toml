@@ -11,14 +11,16 @@ fontdue = "0.9.3"
 rustls = "0.23.40"
 rustls-native-certs = "0.8.4"
 webpki-roots = "1.0.7"
+aho-corasick = "1.1.5"
+insomnio = { version = "0.1.0", path = "crates/insomnio" }
 
 
 [dev-dependencies]
 criterion = "0.8.2"
 
-[[bench]]
-name = "parser"
-harness = false
+# [[bench]]
+# name = "parser"
+# harness = false
 
 [profile.release]
 opt-level = 3
@@ -28,3 +30,7 @@ strip = true
 
 [profile.dev]
 opt-level = 1
+
+
+[workspace]
+members=["crates/insomnio"]
